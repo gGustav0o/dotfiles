@@ -14,3 +14,4 @@ $profileRoot = $PSScriptRoot
 . (Join-Path $profileRoot 'modules\oh-my-posh.ps1')
 . (Join-Path $profileRoot 'modules\dragon-pet-events.ps1')
 . (Join-Path $profileRoot 'modules\dragon-pet-control.ps1')
+. (Join-Path $profileRoot 'modules\splash.ps1')

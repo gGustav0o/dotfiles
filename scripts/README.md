@@ -114,6 +114,33 @@ PowerShell profile не заменяется symlink-ом. Установщик 
 
 Это оставляет возможность хранить локальные настройки в пользовательском профиле и одновременно грузить профиль из репозитория.
 
+### Runtime PowerShell Profile
+
+`powershell\Microsoft.PowerShell_profile.ps1` загружает профиль как набор небольших модулей из `powershell\modules`.
+
+Startup splash находится в `powershell\modules\splash.ps1`. Он показывает короткую интерактивную fullscreen-заставку `至尊 / G U S T A V O` с анимацией `Throne Pulse` справа. Кадры центрируются по текущему размеру окна терминала, после анимации курсор возвращается на нижнюю строку для prompt.
+
+Splash защищен от неинтерактивного шума:
+
+- запускается только в интерактивной сессии;
+- не запускается при redirected input/output;
+- не запускается в CI;
+- не повторяется в рамках одного PowerShell process;
+- пропускается в узком или слишком низком терминале;
+- отключается через `DOTFILES_NO_SPLASH=1`.
+
+Отключить для текущей сессии:
+
+```powershell
+$env:DOTFILES_NO_SPLASH = '1'
+```
+
+Отключить для одного запуска:
+
+```powershell
+pwsh -NoLogo -NoProfile -Command '$env:DOTFILES_NO_SPLASH = "1"; . $PROFILE'
+```
+
 ### Параметры
 
 #### `-WhatIf`
