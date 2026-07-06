@@ -12,8 +12,12 @@ require('modules.colors').apply_to_config(config)
 require('modules.background').apply_to_config(config)
 require('modules.rendering').apply_to_config(config)
 local dragon_pet = require 'modules.dragon_pet'
+local system_status = require 'modules.system_status'
 dragon_pet.apply_to_config(config)
-require('modules.statusline').apply_to_config(config, dragon_pet)
+require('modules.statusline').apply_to_config(config, {
+  dragon_pet = dragon_pet,
+  system_status = system_status,
+})
 require('modules.window').apply_to_config(config)
 
 return config

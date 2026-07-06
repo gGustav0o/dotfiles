@@ -272,6 +272,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `PowerShell syntax` | Все `powershell/**/*.ps1` и `scripts/**/*.ps1` парсятся PowerShell parser-ом. |
 | `PowerShell profile modules` | Все module references из `powershell\Microsoft.PowerShell_profile.ps1` существуют. |
 | `WezTerm config` | `wezterm --config-file wezterm\wezterm.lua show-keys --lua` завершается успешно. |
+| `CPU temperature sensor` | Для statusline доступен CPU temperature provider. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. |
 | `Oh My Posh JSON` | Theme JSON читается через `ConvertFrom-Json`. |
 | `Oh My Posh config` | `oh-my-posh config export` принимает theme config. |
 | `Repository media asset` | Ожидаемый asset `media\terminal-themes\nagatoro_dark.png` существует. |
