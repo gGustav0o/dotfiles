@@ -31,7 +31,7 @@ function Test-DotfilesSplashEnabled {
 function Get-DotfilesSplashCanvasSize {
     try {
         return [pscustomobject]@{
-            Width  = [Console]::BufferWidth
+            Width  = [Console]::WindowWidth
             Height = [Console]::WindowHeight
         }
     }
@@ -40,83 +40,177 @@ function Get-DotfilesSplashCanvasSize {
     }
 }
 
-function Get-DotfilesSplashTitleLines {
-    return @(
-        '╭────────────────────────────────────────────╮'
-        '│                                            │'
-        '│                  至 尊                     │'
-        '│              G U S T A V O                 │'
-        '│                                            │'
-        '╰────────────────────────────────────────────╯'
-    )
-}
-
-function Get-DotfilesThronePulseFrames {
-    return @(
-        @(
-            '       '
-            '   ╷   '
-            '   ╵   '
-            '       '
-            '       '
-            '       '
-        ),
-        @(
-            '       '
-            '   ╷   '
-            '  ─◆─  '
-            '   ╵   '
-            '       '
-            '       '
-        ),
-        @(
-            '       '
-            '  ╱╷╲  '
-            '  ─◆─  '
-            '  ╲╵╱  '
-            '       '
-            '       '
-        ),
-        @(
-            '       '
-            '  ╱╷╲  '
-            '  ═◆═  '
-            '  ╲╵╱  '
-            '   │   '
-            '       '
-        ),
-        @(
-            '       '
-            '  ╱╷╲  '
-            '  ─◆─  '
-            '  ╲╵╱  '
-            '   │   '
-            '       '
-        )
-    )
-}
-
-function Join-DotfilesSplashFrame {
+function New-DotfilesSplashFrame {
     param(
         [Parameter(Mandatory = $true)]
-        [string[]] $TitleLines,
+        [AllowEmptyString()]
+        [string[]] $Lines,
 
         [Parameter(Mandatory = $true)]
-        [string[]] $PulseLines
+        [int] $DelayMs,
+
+        [Parameter()]
+        [System.ConsoleColor] $ForegroundColor = [System.ConsoleColor]::DarkMagenta
     )
 
-    $lines = New-Object System.Collections.Generic.List[string]
+    return [pscustomobject]@{
+        Lines           = $Lines
+        DelayMs         = $DelayMs
+        ForegroundColor = $ForegroundColor
+    }
+}
 
-    for ($index = 0; $index -lt $TitleLines.Count; $index++) {
-        $lines.Add("$($TitleLines[$index])  $($PulseLines[$index])")
+function Get-DotfilesTerminalDisplayWidth {
+    param(
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Text = ''
+    )
+
+    $width = 0
+
+    foreach ($char in $Text.ToCharArray()) {
+        $codePoint = [int] $char
+
+        if (
+            ($codePoint -ge 0x1100 -and $codePoint -le 0x11FF) -or
+            ($codePoint -ge 0x2E80 -and $codePoint -le 0xA4CF) -or
+            ($codePoint -ge 0xAC00 -and $codePoint -le 0xD7A3) -or
+            ($codePoint -ge 0xF900 -and $codePoint -le 0xFAFF) -or
+            ($codePoint -ge 0xFE10 -and $codePoint -le 0xFE19) -or
+            ($codePoint -ge 0xFE30 -and $codePoint -le 0xFE6F) -or
+            ($codePoint -ge 0xFF00 -and $codePoint -le 0xFF60) -or
+            ($codePoint -ge 0xFFE0 -and $codePoint -le 0xFFE6)
+        ) {
+            $width += 2
+        }
+        else {
+            $width += 1
+        }
     }
 
-    return $lines
+    return $width
+}
+
+function Get-DotfilesSplashFrames {
+    return @(
+        (New-DotfilesSplashFrame -DelayMs 260 -ForegroundColor DarkGray -Lines @(
+            '·──────────────────────·──────────────────────·'
+            ''
+            ''
+            '                       ╭────────────────╮'
+            '                       │     至 尊      │'
+            '                       │ G U S T A V O  │'
+            '                       ╰────────────────╯'
+            ''
+            '·──────────────────────·──────────────────────·'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 240 -ForegroundColor DarkGray -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '                       ╭────────────────╮'
+            '                       │     至 尊      │'
+            '                       │ G U S T A V O  │'
+            '                       ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 240 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◇╱╱╲        ╭────────────────╮        ╱╲╲◇╱╱╲'
+            '                   │     至 尊      │'
+            '                   │ G U S T A V O  │'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 240 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │     至 尊      │        ╲╱╱ ╲╲╱'
+            '                   │ G U S T A V O  │'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 240 -ForegroundColor Magenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │  ── 至 尊 ──   │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 240 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │  ── 至 尊 ──   │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡───────────────◆──────◆──────◆───────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 260 -ForegroundColor Magenta -Lines @(
+            '⟡───────────────◆──────◆──────◆───────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │  ── 至 尊 ──   │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡───────────────◆──────◆──────◆───────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 260 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │  ── 至 尊 ──   │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 280 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │     至 尊      │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        )),
+        (New-DotfilesSplashFrame -DelayMs 740 -ForegroundColor DarkMagenta -Lines @(
+            '⟡──────────────────────◆──────────────────────⟡'
+            ''
+            '       ╱╲                                      ╱╲'
+            '    ╱╲╲◆╱╱╲        ╭────────────────╮        ╱╲╲◆╱╱╲'
+            '    ╲╱╱ ╲╲╱        │     至 尊      │        ╲╱╱ ╲╲╱'
+            '       ╲╱          │ G U S T A V O  │           ╲╱'
+            '                   ╰────────────────╯'
+            ''
+            '⟡──────────────────────◆──────────────────────⟡'
+        ))
+    )
 }
 
 function Write-DotfilesSplashFrame {
     param(
         [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
         [string[]] $Lines,
 
         [Parameter(Mandatory = $true)]
@@ -126,10 +220,17 @@ function Write-DotfilesSplashFrame {
         [int] $Height,
 
         [Parameter(Mandatory = $true)]
-        [char] $Escape
+        [char] $Escape,
+
+        [Parameter()]
+        [System.ConsoleColor] $ForegroundColor = [System.ConsoleColor]::DarkMagenta
     )
 
-    $contentWidth = ($Lines | Measure-Object -Property Length -Maximum).Maximum
+    $contentWidth = 0
+
+    foreach ($line in $Lines) {
+        $contentWidth = [Math]::Max($contentWidth, (Get-DotfilesTerminalDisplayWidth -Text $line))
+    }
     $leftPadding = [Math]::Max(0, [Math]::Floor(($Width - $contentWidth) / 2))
     $topPadding = [Math]::Max(0, [Math]::Floor(($Height - $Lines.Count - 1) / 2))
     $prefix = ' ' * $leftPadding
@@ -141,7 +242,7 @@ function Write-DotfilesSplashFrame {
     }
 
     foreach ($line in $Lines) {
-        Write-Host "$prefix$line" -ForegroundColor DarkMagenta
+        Write-Host "$prefix$line" -ForegroundColor $ForegroundColor
     }
 
     Write-Host -NoNewline ('{0}[{1};1H' -f $Escape, $Height)
@@ -160,21 +261,21 @@ function Show-DotfilesSplash {
         return
     }
 
-    $titleLines = Get-DotfilesSplashTitleLines
-    $pulseFrames = Get-DotfilesThronePulseFrames
+    $splashFrames = Get-DotfilesSplashFrames
     $escape = [char] 27
 
     try {
         Write-Host -NoNewline ('{0}[?25l' -f $escape)
 
-        foreach ($pulseFrame in $pulseFrames) {
+        foreach ($frame in $splashFrames) {
             Write-DotfilesSplashFrame `
-                -Lines (Join-DotfilesSplashFrame -TitleLines $titleLines -PulseLines $pulseFrame) `
+                -Lines $frame.Lines `
                 -Width $canvasSize.Width `
                 -Height $canvasSize.Height `
-                -Escape $escape
+                -Escape $escape `
+                -ForegroundColor $frame.ForegroundColor
 
-            Start-Sleep -Milliseconds 90
+            Start-Sleep -Milliseconds $frame.DelayMs
         }
     }
     finally {
