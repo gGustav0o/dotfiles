@@ -27,6 +27,7 @@ end
 function M.apply_to_config(config, providers)
   local status_providers = normalize_providers(providers)
   local system_status = status_providers.system_status
+  local identity = status_providers.identity
   local dragon_pet = status_providers.dragon_pet
 
   config.status_update_interval = 500
@@ -38,6 +39,10 @@ function M.apply_to_config(config, providers)
       append_segment(right_status, system_status.render_time_segment())
       append_segment(right_status, system_status.render_cpu_temperature_segment())
       append_segment(right_status, system_status.render_battery_segment())
+    end
+
+    if identity and identity.render_segment then
+      append_segment(right_status, identity.render_segment(window, pane))
     end
 
     if dragon_pet and dragon_pet.render_segment then
