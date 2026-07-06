@@ -49,8 +49,10 @@ Set-StrictMode -Version Latest
 $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $linksLibrary = Join-Path $scriptRoot 'lib\links.ps1'
+$pathsLibrary = Join-Path $scriptRoot 'lib\paths.ps1'
 
 . $linksLibrary
+. $pathsLibrary
 
 function New-InstallResult {
     [CmdletBinding()]
@@ -204,24 +206,18 @@ $dependencyResults.Add((Test-InstallCommand -Name 'eza'))
 $dependencyResults.Add((Test-InstallModule -Name 'PSReadLine'))
 $dependencyResults.Add((Test-InstallModule -Name 'Terminal-Icons'))
 
-$configRoot = Join-Path $HOME '.config'
-$weztermSource = Join-Path $repoRoot 'wezterm'
-$weztermTarget = Join-Path $configRoot 'wezterm'
-$ohMyPoshSource = Join-Path $repoRoot 'oh-my-posh'
-$ohMyPoshTarget = Join-Path $configRoot 'oh-my-posh'
-$profileSource = Join-Path $repoRoot 'powershell\Microsoft.PowerShell_profile.ps1'
-$profileTarget = $PROFILE.CurrentUserCurrentHost
+$paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
 
-New-DotfilesDirectory -Path $configRoot -WhatIf:$WhatIfPreference
+New-DotfilesDirectory -Path $paths.Install.ConfigRoot -WhatIf:$WhatIfPreference
 
-$installResults.Add((New-DotfilesLink -Name 'WezTerm config' -Source $weztermSource -Target $weztermTarget -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
-$installResults.Add((New-DotfilesLink -Name 'Oh My Posh config' -Source $ohMyPoshSource -Target $ohMyPoshTarget -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
+$installResults.Add((New-DotfilesLink -Name 'WezTerm config' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
+$installResults.Add((New-DotfilesLink -Name 'Oh My Posh config' -Source $paths.Source.OhMyPosh -Target $paths.Install.OhMyPosh -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
 
 if ($SkipPowerShellProfile) {
-    $installResults.Add((New-InstallResult -Name 'PowerShell profile' -Status 'skipped' -Target $profileTarget -Detail 'Skipped by -SkipPowerShellProfile.'))
+    $installResults.Add((New-InstallResult -Name 'PowerShell profile' -Status 'skipped' -Target $paths.Install.PowerShellProfile -Detail 'Skipped by -SkipPowerShellProfile.'))
 }
 else {
-    $installResults.Add((Set-PowerShellProfileLoader -SourceProfile $profileSource -TargetProfile $profileTarget -WhatIf:$WhatIfPreference))
+    $installResults.Add((Set-PowerShellProfileLoader -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -WhatIf:$WhatIfPreference))
 }
 
 Write-Host ''

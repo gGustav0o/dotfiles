@@ -1,0 +1,288 @@
+<#
+.SYNOPSIS
+Runs read-only validation checks for the terminal dotfiles repository.
+
+.DESCRIPTION
+Validates PowerShell syntax, profile module references, WezTerm configuration,
+Oh My Posh configuration, and current install target state.
+
+The script does not create, move, delete, or modify files. Install target checks
+are warnings by default so the repository can be checked before installation.
+Use -StrictInstallState to make missing or conflicting live links fail.
+
+.PARAMETER StrictInstallState
+Treats missing or conflicting installed links as failures instead of warnings.
+
+.EXAMPLE
+pwsh -NoLogo -NoProfile -File scripts\check.ps1
+
+Runs the standard repository and configuration checks.
+
+.EXAMPLE
+pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
+
+Runs checks and fails if the expected live config links are not installed.
+#>
+[CmdletBinding()]
+param(
+    [Parameter()]
+    [switch] $StrictInstallState
+)
+
+Set-StrictMode -Version Latest
+
+$scriptRoot = $PSScriptRoot
+$repoRoot = Split-Path -Parent $scriptRoot
+$linksLibrary = Join-Path $scriptRoot 'lib\links.ps1'
+$pathsLibrary = Join-Path $scriptRoot 'lib\paths.ps1'
+
+. $linksLibrary
+. $pathsLibrary
+
+function New-CheckResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('pass', 'warn', 'fail')]
+        [string] $Status,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Detail
+    )
+
+    return [pscustomobject]@{
+        Name   = $Name
+        Status = $Status
+        Detail = $Detail
+    }
+}
+
+function Add-CheckResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Results,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('pass', 'warn', 'fail')]
+        [string] $Status,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Detail
+    )
+
+    $Results.Add((New-CheckResult -Name $Name -Status $Status -Detail $Detail))
+}
+
+function Test-PowerShellSyntax {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]] $Paths
+    )
+
+    $failedFiles = @()
+
+    foreach ($path in $Paths) {
+        $tokens = $null
+        $errors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $tokens, [ref] $errors) | Out-Null
+
+        if ($errors.Count -gt 0) {
+            $messages = $errors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }
+            $failedFiles += "$path [$($messages -join '; ')]"
+        }
+    }
+
+    return $failedFiles
+}
+
+function Get-ProfileModuleReferences {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ProfilePath
+    )
+
+    $profileRoot = Split-Path -Parent (Resolve-DotfilesFullPath -Path $ProfilePath)
+    $references = @()
+
+    Select-String -Path $ProfilePath -Pattern 'Join-Path' | ForEach-Object {
+        if ($_.Line -match "'([^']+)'") {
+            $relativePath = $Matches[1]
+            $fullPath = Join-Path $profileRoot $relativePath
+            $references += [pscustomobject]@{
+                Line         = $_.LineNumber
+                RelativePath = $relativePath
+                FullPath     = $fullPath
+                Exists       = Test-Path -LiteralPath $fullPath
+            }
+        }
+    }
+
+    return $references
+}
+
+function Test-ExternalCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock] $Command
+    )
+
+    $commandInfo = Get-Command $Name -ErrorAction SilentlyContinue
+
+    if ($null -eq $commandInfo) {
+        return New-CheckResult -Name $Name -Status 'fail' -Detail 'Command is not available on PATH.'
+    }
+
+    try {
+        & $Command *> $null
+
+        if ($LASTEXITCODE -ne 0) {
+            return New-CheckResult -Name $Name -Status 'fail' -Detail "Command exited with code $LASTEXITCODE."
+        }
+
+        return New-CheckResult -Name $Name -Status 'pass' -Detail $commandInfo.Source
+    }
+    catch {
+        return New-CheckResult -Name $Name -Status 'fail' -Detail $_.Exception.Message
+    }
+}
+
+function Test-InstallTarget {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Source,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Target,
+
+        [Parameter(Mandatory = $true)]
+        [bool] $Strict
+    )
+
+    $sourceFull = Resolve-DotfilesFullPath -Path $Source
+    $targetFull = Resolve-DotfilesFullPath -Path $Target
+    $linkInfo = Get-DotfilesLinkInfo -Path $targetFull
+
+    if (-not $linkInfo.Exists) {
+        $status = if ($Strict) { 'fail' } else { 'warn' }
+        return New-CheckResult -Name $Name -Status $status -Detail "Target is not installed: $targetFull"
+    }
+
+    if (Test-DotfilesLinkTarget -Path $targetFull -ExpectedTarget $sourceFull) {
+        return New-CheckResult -Name $Name -Status 'pass' -Detail "Target links to $sourceFull"
+    }
+
+    $status = if ($Strict) { 'fail' } else { 'warn' }
+    return New-CheckResult -Name $Name -Status $status -Detail "Target exists but does not link to $sourceFull"
+}
+
+$results = New-Object System.Collections.Generic.List[object]
+$paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
+
+$powerShellFiles = @(
+    Get-ChildItem -Path $paths.Source.PowerShell -Filter '*.ps1' -File -Recurse
+    Get-ChildItem -Path $paths.Source.Scripts -Filter '*.ps1' -File -Recurse
+) | Select-Object -ExpandProperty FullName
+
+$blockedPowerShellFiles = @(
+    foreach ($file in $powerShellFiles) {
+        $zone = Get-Item -LiteralPath $file -Stream Zone.Identifier -ErrorAction SilentlyContinue
+
+        if ($null -ne $zone) {
+            $file
+        }
+    }
+)
+
+if ($blockedPowerShellFiles.Count -eq 0) {
+    Add-CheckResult -Results $results -Name 'PowerShell blocked files' -Status 'pass' -Detail 'No Zone.Identifier streams found on PowerShell files.'
+}
+else {
+    Add-CheckResult -Results $results -Name 'PowerShell blocked files' -Status 'fail' -Detail ($blockedPowerShellFiles -join ' | ')
+}
+
+$syntaxFailures = @(Test-PowerShellSyntax -Paths $powerShellFiles)
+
+if ($syntaxFailures.Count -eq 0) {
+    Add-CheckResult -Results $results -Name 'PowerShell syntax' -Status 'pass' -Detail "Parsed $($powerShellFiles.Count) files."
+}
+else {
+    Add-CheckResult -Results $results -Name 'PowerShell syntax' -Status 'fail' -Detail ($syntaxFailures -join ' | ')
+}
+
+$moduleReferences = @(Get-ProfileModuleReferences -ProfilePath $paths.Source.PowerShellProfile)
+$missingModules = @($moduleReferences | Where-Object { -not $_.Exists })
+
+if ($missingModules.Count -eq 0 -and $moduleReferences.Count -gt 0) {
+    Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'pass' -Detail "Resolved $($moduleReferences.Count) module references."
+}
+elseif ($moduleReferences.Count -eq 0) {
+    Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'fail' -Detail 'No module references were found in the profile loader.'
+}
+else {
+    $missing = $missingModules | ForEach-Object { "$($_.RelativePath) on line $($_.Line)" }
+    Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'fail' -Detail ($missing -join '; ')
+}
+
+if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
+    $weztermResult = Test-ExternalCommand -Name 'wezterm' -Command {
+        wezterm --config-file $paths.Source.WezTermConfig show-keys --lua
+    }
+    $results.Add((New-CheckResult -Name 'WezTerm config' -Status $weztermResult.Status -Detail $weztermResult.Detail))
+}
+else {
+    Add-CheckResult -Results $results -Name 'WezTerm config' -Status 'fail' -Detail "Missing config file: $($paths.Source.WezTermConfig)"
+}
+
+if (Test-Path -LiteralPath $paths.Source.OhMyPoshConfig) {
+    try {
+        Get-Content -Raw -LiteralPath $paths.Source.OhMyPoshConfig | ConvertFrom-Json | Out-Null
+        Add-CheckResult -Results $results -Name 'Oh My Posh JSON' -Status 'pass' -Detail $paths.Source.OhMyPoshConfig
+    }
+    catch {
+        Add-CheckResult -Results $results -Name 'Oh My Posh JSON' -Status 'fail' -Detail $_.Exception.Message
+    }
+
+    $ohMyPoshResult = Test-ExternalCommand -Name 'oh-my-posh' -Command {
+        oh-my-posh config export --config $paths.Source.OhMyPoshConfig --format json
+    }
+    $results.Add((New-CheckResult -Name 'Oh My Posh config' -Status $ohMyPoshResult.Status -Detail $ohMyPoshResult.Detail))
+}
+else {
+    Add-CheckResult -Results $results -Name 'Oh My Posh config' -Status 'fail' -Detail "Missing config file: $($paths.Source.OhMyPoshConfig)"
+}
+
+if (Test-Path -LiteralPath $paths.Source.TerminalTheme) {
+    Add-CheckResult -Results $results -Name 'Repository media asset' -Status 'pass' -Detail $paths.Source.TerminalTheme
+}
+else {
+    Add-CheckResult -Results $results -Name 'Repository media asset' -Status 'fail' -Detail "Missing media asset: $($paths.Source.TerminalTheme)"
+}
+
+$results.Add((Test-InstallTarget -Name 'Installed WezTerm link' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Strict ([bool] $StrictInstallState)))
+$results.Add((Test-InstallTarget -Name 'Installed Oh My Posh link' -Source $paths.Source.OhMyPosh -Target $paths.Install.OhMyPosh -Strict ([bool] $StrictInstallState)))
+Write-Host ''
+Write-Host 'Check results'
+$results | Format-Table -AutoSize Name, Status, Detail
+
+$failed = @($results | Where-Object { $_.Status -eq 'fail' })
+
+if ($failed.Count -gt 0) {
+    exit 1
+}

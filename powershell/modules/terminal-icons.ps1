@@ -1,5 +1,8 @@
 # ----- File and folder icons -----
-if (Get-Module -ListAvailable -Name Terminal-Icons) {
-    Import-Module Terminal-Icons
+if ((Test-DotfilesInteractiveSession) -and (Get-Module -ListAvailable -Name Terminal-Icons)) {
+    try {
+        Import-Module Terminal-Icons -ErrorAction Stop
+    }
+    catch {
+    }
 }
-

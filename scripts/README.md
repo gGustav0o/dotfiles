@@ -2,9 +2,10 @@
 
 Эта директория содержит операционные скрипты для установки и обслуживания terminal dotfiles из репозитория.
 
-Сейчас есть два скриптовых артефакта:
+Сейчас есть три скриптовых артефакта:
 
 - `install.ps1` - публичная точка входа установщика.
+- `check.ps1` - read-only проверка репозитория, конфигов и install-state.
 - `lib/links.ps1` - внутренняя библиотека для безопасной работы со ссылками, директориями и backup-файлами.
 
 Установщик не ставит внешние программы. Он проверяет наличие зависимостей, создает live-ссылки на репозиторий и добавляет managed loader в текущий PowerShell profile.
@@ -15,6 +16,12 @@
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -WhatIf
+```
+
+Проверить репозиторий и конфиги:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1
 ```
 
 Установить все управляемые конфиги, заменив конфликтующие цели после backup:
@@ -31,6 +38,47 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -SkipPowerShellProfile
 
 `-NoProfile` важен: так текущий пользовательский профиль не влияет на поведение установщика.
 
+## Path Contract
+
+Проект использует два уровня путей.
+
+Source paths - пути внутри репозитория. Они вычисляются от repository root и не зависят от того, где расположен проект на конкретной машине.
+
+Install targets - пользовательские пути конкретной машины, куда ставятся live-ссылки:
+
+| Назначение | Target |
+| --- | --- |
+| WezTerm config directory | `$HOME\.config\wezterm` |
+| Oh My Posh config directory | `$HOME\.config\oh-my-posh` |
+| PowerShell profile loader | `$PROFILE.CurrentUserCurrentHost` |
+
+Правила:
+
+- `scripts/lib/paths.ps1` является source of truth для install/check scripts.
+- `powershell/modules/paths.ps1` является source of truth для runtime PowerShell profile helpers.`r`n- `wezterm/modules/paths.lua` является source of truth для runtime WezTerm paths.
+- Обычные profile helpers не должны собирать пути к файлам репозитория вручную.`r`n- WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
+- Machine-local absolute paths не должны появляться в profile/scripts logic, кроме вычисленных install targets.
+
+Runtime PowerShell paths доступны через `$global:DotfilesPaths`:
+
+```powershell
+$global:DotfilesPaths.Root
+$global:DotfilesPaths.WezTermConfig
+$global:DotfilesPaths.OhMyPoshConfig
+$global:DotfilesPaths.TerminalTheme
+```
+
+Например, `edit-wezterm` открывает `$global:DotfilesPaths.WezTermConfig`, а Oh My Posh module использует `$global:DotfilesPaths.OhMyPoshConfig`.`r`n`r`nRuntime WezTerm paths доступны через `wezterm/modules/paths.lua`:
+
+```lua
+local paths = require 'modules.paths'
+paths.root
+paths.wezterm
+paths.media
+paths.terminal_theme
+```
+
+Например, `background.lua` использует `paths.terminal_theme`, а не absolute path вроде `D:/Media/...`.
 ## install.ps1
 
 `install.ps1` устанавливает репозиторий как live dotfiles. Вместо копирования конфигов он связывает стандартные пользовательские пути с директориями репозитория. После этого изменения в репозитории можно проверять сразу, без повторной установки.
@@ -66,18 +114,6 @@ PowerShell profile не заменяется symlink-ом. Установщик 
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -WhatIf
-```
-
-Даже в режиме `-WhatIf` скрипт может завершиться с кодом `1`, если обнаружит реальный конфликт, который без `-Force` заблокировал бы установку.
-
-#### `-Force`
-
-Разрешает замену конфликтующих целей.
-
-Для linked-директорий существующая цель переносится в timestamped backup:
-
-```text
-C:\Users\<User>\.config\oh-my-posh.backup-YYYYMMDD-HHMMSS
 ```
 
 Для PowerShell profile существующий файл не переносится, а копируется в backup перед добавлением loader-блока:
@@ -204,6 +240,92 @@ oh-my-posh config export --config "$HOME\.config\oh-my-posh\obsidian-violet-comp
 
 Если WezTerm уже запущен, перезагрузи конфигурацию из WezTerm или перезапусти терминал.
 
+## check.ps1
+
+`check.ps1` выполняет read-only smoke-check текущего репозитория и установленного состояния. Он ничего не создает, не переносит, не удаляет и не изменяет.
+
+Обычный запуск:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1
+```
+
+Строгая проверка установленного состояния:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
+```
+
+### Что Проверяется
+
+| Проверка | Что валидируется |
+| --- | --- |
+| `PowerShell blocked files` | У `.ps1` файлов нет `Zone.Identifier`, из-за которого `RemoteSigned` требует подпись. |
+| `PowerShell syntax` | Все `powershell/**/*.ps1` и `scripts/**/*.ps1` парсятся PowerShell parser-ом. |
+| `PowerShell profile modules` | Все module references из `powershell\Microsoft.PowerShell_profile.ps1` существуют. |
+| `WezTerm config` | `wezterm --config-file wezterm\wezterm.lua show-keys --lua` завершается успешно. |
+| `Oh My Posh JSON` | Theme JSON читается через `ConvertFrom-Json`. |
+| `Oh My Posh config` | `oh-my-posh config export` принимает theme config. |
+| `Repository media asset` | Ожидаемый asset `media\terminal-themes\nagatoro_dark.png` существует. |
+| `Installed WezTerm link` | `$HOME\.config\wezterm` указывает на `wezterm` в репозитории. |
+| `Installed Oh My Posh link` | `$HOME\.config\oh-my-posh` указывает на `oh-my-posh` в репозитории. |
+
+### Статусы Проверки
+
+| Статус | Значение |
+| --- | --- |
+| `pass` | Проверка прошла. |
+| `warn` | Есть несоответствие, но оно не блокирует обычную проверку. |
+| `fail` | Обнаружена ошибка, скрипт завершится с кодом `1`. |
+
+Если `PowerShell blocked files` падает после скачивания или распаковки репозитория, сними Windows internet-zone mark: `Get-ChildItem -Path powershell,scripts -Filter *.ps1 -File -Recurse | Unblock-File`.
+
+Install target checks по умолчанию дают warn, если ссылки еще не установлены или target занят другим путем. Это позволяет проверять репозиторий до установки.
+
+С `-StrictInstallState` такие install-state предупреждения становятся `fail`. Используй этот режим после установки или в локальной автоматической проверке, где live-ссылки должны быть настроены.
+
+### Exit Codes
+
+| Код | Значение |
+| --- | --- |
+| `0` | Нет проверок со статусом `fail`. Возможны `warn`. |
+| `1` | Есть хотя бы одна проверка со статусом `fail`. |
+
+### Когда Запускать
+
+Перед содержательными изменениями:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1
+```
+
+После изменения PowerShell, WezTerm, Oh My Posh или installer-логики:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -WhatIf
+```
+
+После реальной установки:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
+```
+
+## lib/paths.ps1
+
+`lib/paths.ps1` - внутренняя библиотека для вычисления source paths и install targets. Она dot-source'ится из `install.ps1` и `check.ps1`.
+
+Основные функции:
+
+| Функция | Назначение |
+| --- | --- |
+| `Get-DotfilesRepositoryRoot` | Находит корень репозитория от заданного пути. |
+| `Get-DotfilesSourcePaths` | Возвращает пути внутри репозитория: PowerShell, WezTerm, Oh My Posh, media. |
+| `Get-DotfilesInstallTargets` | Возвращает пользовательские install targets для текущей машины. |
+| `Get-DotfilesPathSet` | Возвращает объект с двумя ветками: `Source` и `Install`. |
+
+Installer/check scripts должны брать пути из `Get-DotfilesPathSet`, а не собирать их вручную через `Join-Path $repoRoot ...`.
 ## lib/links.ps1
 
 `lib/links.ps1` - внутренняя библиотека. Она dot-source'ится из `install.ps1` и не предназначена для прямого запуска.
@@ -313,7 +435,6 @@ Link result shape:
 
 Текущая структура рассчитана на добавление:
 
-- `check.ps1` - проверка linked config, PowerShell parse, WezTerm config и Oh My Posh config.
 - `uninstall.ps1` - удаление только тех ссылок и managed loader blocks, которые создал этот репозиторий.
 - `bootstrap.ps1` - установка внешних программ через package manager, отдельно от безопасной установки dotfiles.
 

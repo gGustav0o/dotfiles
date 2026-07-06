@@ -1,3 +1,10 @@
 # ----- Oh My Posh -----
-oh-my-posh init pwsh --config "$HOME\.config\oh-my-posh\obsidian-violet-compact.omp.json" | Invoke-Expression
-
+if ((Test-DotfilesInteractiveSession) -and (Test-DotfilesCommandAvailable -Name 'oh-my-posh')) {
+    if (Test-Path -LiteralPath $global:DotfilesPaths.OhMyPoshConfig) {
+        try {
+            oh-my-posh init pwsh --config $global:DotfilesPaths.OhMyPoshConfig | Invoke-Expression
+        }
+        catch {
+        }
+    }
+}

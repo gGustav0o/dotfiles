@@ -13,6 +13,5 @@ function edit-profile {
 }
 
 function edit-wezterm {
-    nano "$HOME\.wezterm.lua"
+    nano $global:DotfilesPaths.WezTermConfig
 }
-

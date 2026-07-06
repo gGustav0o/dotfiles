@@ -1,3 +1,5 @@
+local paths = require 'modules.paths'
+
 local M = {}
 
 function M.apply_to_config(config)
@@ -26,7 +28,7 @@ function M.apply_to_config(config)
 
     {
       source = {
-        File = 'D:/Media/terminal-themes/nagatoro_dark.png',
+        File = paths.terminal_theme,
       },
 
       repeat_x = 'NoRepeat',
