@@ -1,0 +1,85 @@
+{
+  "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+  "version": 4,
+  "final_space": true,
+  "console_title_template": "{{ .Folder }}",
+  "transient_prompt": {
+    "background": "transparent",
+    "foreground": "#8f849d",
+    "template": "\u276F "
+  },
+  "palette": {
+    "bg": "#0f0d15",
+    "panel": "#21182e",
+    "panel_soft": "#312247",
+    "violet": "#7d5fa3",
+    "violet_bright": "#bd93f9",
+    "text": "#e2d9ee",
+    "muted": "#9f91b2",
+    "green": "#9be66f",
+    "yellow": "#f2c35b",
+    "red": "#ff6b86",
+    "cyan": "#6ff0df"
+  },
+  "blocks": [
+    {
+      "type": "prompt",
+      "alignment": "left",
+      "newline": false,
+      "segments": [
+        {
+          "type": "session",
+          "style": "diamond",
+          "leading_diamond": "\uE0B6",
+          "trailing_diamond": "\uE0B0",
+          "foreground": "p:bg",
+          "background": "p:violet_bright",
+          "template": " {{ .UserName }} "
+        },
+        {
+          "type": "path",
+          "style": "powerline",
+          "powerline_symbol": "\uE0B0",
+          "foreground": "p:text",
+          "background": "p:panel_soft", 
+          "template": " {{ .Path }} ",
+          "properties": {
+            "style": "folder"
+          }
+        },
+        {
+          "type": "git",
+          "style": "powerline",
+          "powerline_symbol": "\uE0B0",
+          "foreground": "p:bg",
+          "background": "p:yellow",
+          "background_templates": [
+            "{{ if or (.Working.Changed) (.Staging.Changed) }}p:yellow{{ end }}",
+            "{{ if gt .Ahead 0 }}p:yellow{{ end }}",
+            "{{ if gt .Behind 0 }}p:red{{ end }}"
+          ],
+          "template": " \uE0A0 {{ .HEAD }}{{ if .BranchStatus }} {{ .BranchStatus }}{{ end }}{{ if .Working.Changed }} {{ .Working.String | replace \"?\" \"\\uF128\" | replace \"~\" \"\\uF044\" | replace \"+\" \"\\uF055\" | replace \"-\" \"\\uF057\" }}{{ end }}{{ if .Staging.Changed }} \uF046{{ .Staging.String | replace \"?\" \"\\uF128\" | replace \"~\" \"\\uF044\" | replace \"+\" \"\\uF055\" | replace \"-\" \"\\uF057\" }}{{ end }} ",
+          "properties": {
+            "fetch_status": true,
+            "fetch_upstream_icon": true,
+            "branch_icon": ""
+          }
+        },
+        {
+          "type": "status",
+          "style": "diamond",
+          "trailing_diamond": "\uE0B4",
+          "foreground": "p:bg",
+          "background": "p:green",
+          "background_templates": [
+            "{{ if .Error }}p:red{{ end }}"
+          ],
+          "template": " {{ if .Error }}\uF057 {{ .Code }}{{ else }}\uF058 ok{{ end }} ",
+          "properties": {
+            "always_enabled": true
+          }
+        }
+      ]
+    }
+  ]
+}
