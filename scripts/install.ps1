@@ -120,6 +120,118 @@ function Escape-PowerShellSingleQuotedString {
     return $Value.Replace("'", "''")
 }
 
+function Escape-LuaSingleQuotedString {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Value
+    )
+
+    return $Value.Replace('\', '/').Replace("'", "\'")
+}
+
+function New-WezTermLoaderContent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $SourceConfig,
+
+        [Parameter(Mandatory = $true)]
+        [string] $SourceDirectory
+    )
+
+    $escapedConfig = Escape-LuaSingleQuotedString -Value $SourceConfig
+    $escapedDirectory = Escape-LuaSingleQuotedString -Value $SourceDirectory
+    $lineEnding = [Environment]::NewLine
+
+    return @(
+        '-- >>> dotfiles managed wezterm loader >>>'
+        '-- This file is managed by dotfiles/scripts/install.ps1.'
+        "local wezterm = require 'wezterm'"
+        "wezterm.GLOBAL.dotfiles_wezterm_config_dir = '$escapedDirectory'"
+        "return dofile('$escapedConfig')"
+        '-- <<< dotfiles managed wezterm loader <<<'
+    ) -join $lineEnding
+}
+
+function Set-WezTermConfigLoader {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $SourceConfig,
+
+        [Parameter(Mandatory = $true)]
+        [string] $SourceDirectory,
+
+        [Parameter(Mandatory = $true)]
+        [string] $TargetConfig,
+
+        [Parameter()]
+        [switch] $Force
+    )
+
+    $sourceFull = Resolve-DotfilesFullPath -Path $SourceConfig
+    $sourceDirectoryFull = Resolve-DotfilesFullPath -Path $SourceDirectory
+    $targetFull = Resolve-DotfilesFullPath -Path $TargetConfig
+
+    if (-not (Test-Path -LiteralPath $sourceFull)) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'missing-source' -Target $targetFull -Detail 'Repository WezTerm config does not exist.'
+    }
+
+    if (Test-DotfilesSamePath -Left $sourceFull -Right $targetFull) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'exists' -Target $targetFull -Detail 'Active WezTerm config already points at the repository file.'
+    }
+
+    $loaderContent = New-WezTermLoaderContent -SourceConfig $sourceFull -SourceDirectory $sourceDirectoryFull
+    $beginMarker = '-- >>> dotfiles managed wezterm loader >>>'
+    $endMarker = '-- <<< dotfiles managed wezterm loader <<<'
+
+    New-DotfilesParentDirectory -Path $targetFull -WhatIf:$WhatIfPreference
+
+    if (-not (Test-Path -LiteralPath $targetFull)) {
+        if ($PSCmdlet.ShouldProcess($targetFull, 'Create WezTerm config loader')) {
+            Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8
+        }
+
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'created' -Target $targetFull -Detail 'Created active WezTerm loader.'
+    }
+
+    $targetItem = Get-Item -LiteralPath $targetFull -Force
+
+    if ($targetItem.PSIsContainer) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'conflict' -Target $targetFull -Detail 'Active WezTerm config path is a directory.'
+    }
+
+    $content = Get-Content -LiteralPath $targetFull -Raw
+
+    if ($content.TrimEnd() -eq $loaderContent) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'exists' -Target $targetFull -Detail 'Loader file is already current.'
+    }
+
+    $pattern = '(?s)' + [regex]::Escape($beginMarker) + '.*?' + [regex]::Escape($endMarker)
+
+    if ($content -match $pattern) {
+        $updated = [regex]::Replace($content, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($match) $loaderContent }, 1)
+
+        if ($PSCmdlet.ShouldProcess($targetFull, 'Update managed WezTerm loader')) {
+            Set-Content -LiteralPath $targetFull -Value $updated -NoNewline -Encoding utf8
+        }
+
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'updated' -Target $targetFull -Detail 'Updated managed WezTerm loader.'
+    }
+
+    if (-not $Force) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'conflict' -Target $targetFull -Detail 'Active WezTerm config exists. Re-run with -Force to back it up and replace it with a loader.'
+    }
+
+    $backupPath = Backup-DotfilesPath -Path $targetFull -WhatIf:$WhatIfPreference
+
+    if ($PSCmdlet.ShouldProcess($targetFull, 'Create WezTerm config loader after backup')) {
+        Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8
+    }
+
+    return New-InstallResult -Name 'WezTerm entrypoint' -Status 'updated' -Target $targetFull -Detail "Moved existing config to $backupPath and created loader."
+}
 function Set-PowerShellProfileLoader {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -211,6 +323,7 @@ $paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
 New-DotfilesDirectory -Path $paths.Install.ConfigRoot -WhatIf:$WhatIfPreference
 
 $installResults.Add((New-DotfilesLink -Name 'WezTerm config' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
+$installResults.Add((Set-WezTermConfigLoader -SourceConfig $paths.Source.WezTermConfig -SourceDirectory $paths.Source.WezTerm -TargetConfig $paths.Install.WezTermEntrypoint -Force:$Force -WhatIf:$WhatIfPreference))
 $installResults.Add((New-DotfilesLink -Name 'Oh My Posh config' -Source $paths.Source.OhMyPosh -Target $paths.Install.OhMyPosh -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
 
 if ($SkipPowerShellProfile) {

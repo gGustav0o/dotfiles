@@ -64,15 +64,25 @@ function Get-DotfilesInstallTargets {
         [string] $HomePath = $HOME,
 
         [Parameter()]
-        [string] $PowerShellProfile = $PROFILE.CurrentUserCurrentHost
+        [string] $PowerShellProfile = $PROFILE.CurrentUserCurrentHost,
+
+        [Parameter()]
+        [string] $WezTermConfigFile = $env:WEZTERM_CONFIG_FILE
     )
 
     $configRoot = Join-Path $HomePath '.config'
+    $wezTermEntrypoint = if ([string]::IsNullOrWhiteSpace($WezTermConfigFile)) {
+        Join-Path $HomePath '.wezterm.lua'
+    }
+    else {
+        Resolve-DotfilesFullPath -Path $WezTermConfigFile
+    }
 
     return [pscustomobject]@{
         ConfigRoot        = $configRoot
         WezTerm           = Join-Path $configRoot 'wezterm'
         WezTermConfig     = Join-Path $configRoot 'wezterm\wezterm.lua'
+        WezTermEntrypoint = $wezTermEntrypoint
         OhMyPosh          = Join-Path $configRoot 'oh-my-posh'
         OhMyPoshConfig    = Join-Path $configRoot 'oh-my-posh\obsidian-violet-compact.omp.json'
         PowerShellProfile = $PowerShellProfile
@@ -89,11 +99,14 @@ function Get-DotfilesPathSet {
         [string] $HomePath = $HOME,
 
         [Parameter()]
-        [string] $PowerShellProfile = $PROFILE.CurrentUserCurrentHost
+        [string] $PowerShellProfile = $PROFILE.CurrentUserCurrentHost,
+
+        [Parameter()]
+        [string] $WezTermConfigFile = $env:WEZTERM_CONFIG_FILE
     )
 
     return [pscustomobject]@{
         Source  = Get-DotfilesSourcePaths -RepositoryRoot $RepositoryRoot
-        Install = Get-DotfilesInstallTargets -HomePath $HomePath -PowerShellProfile $PowerShellProfile
+        Install = Get-DotfilesInstallTargets -HomePath $HomePath -PowerShellProfile $PowerShellProfile -WezTermConfigFile $WezTermConfigFile
     }
 }

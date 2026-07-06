@@ -38,7 +38,7 @@ function M.dirname(path)
   return normalized:sub(1, index - 1)
 end
 
-M.wezterm = normalize_separators(wezterm.config_dir)
+M.wezterm = normalize_separators(wezterm.GLOBAL.dotfiles_wezterm_config_dir or wezterm.config_dir)
 M.root = M.dirname(M.wezterm)
 M.media = M.join(M.root, 'media')
 M.terminal_theme = M.join(M.media, 'terminal-themes', 'nagatoro_dark.png')

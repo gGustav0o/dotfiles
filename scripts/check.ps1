@@ -159,6 +159,64 @@ function Test-ExternalCommand {
     }
 }
 
+function Convert-DotfilesPathToLuaLiteralValue {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Path
+    )
+
+    return (Resolve-DotfilesFullPath -Path $Path).Replace('\', '/')
+}
+
+function Test-WezTermEntrypoint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $SourceConfig,
+
+        [Parameter(Mandatory = $true)]
+        [string] $SourceDirectory,
+
+        [Parameter(Mandatory = $true)]
+        [string] $TargetConfig,
+
+        [Parameter(Mandatory = $true)]
+        [bool] $Strict
+    )
+
+    $sourceFull = Resolve-DotfilesFullPath -Path $SourceConfig
+    $sourceDirectoryFull = Resolve-DotfilesFullPath -Path $SourceDirectory
+    $targetFull = Resolve-DotfilesFullPath -Path $TargetConfig
+    $statusOnMismatch = if ($Strict) { 'fail' } else { 'warn' }
+
+    if (Test-DotfilesSamePath -Left $sourceFull -Right $targetFull) {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status 'pass' -Detail 'WEZTERM_CONFIG_FILE points directly at the repository config.'
+    }
+
+    if (-not (Test-Path -LiteralPath $targetFull)) {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint is not installed: $targetFull"
+    }
+
+    $targetItem = Get-Item -LiteralPath $targetFull -Force
+
+    if ($targetItem.PSIsContainer) {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint is a directory: $targetFull"
+    }
+
+    $content = Get-Content -LiteralPath $targetFull -Raw
+    $expectedConfig = Convert-DotfilesPathToLuaLiteralValue -Path $sourceFull
+    $expectedDirectory = Convert-DotfilesPathToLuaLiteralValue -Path $sourceDirectoryFull
+    $hasManagedMarker = $content.Contains('-- >>> dotfiles managed wezterm loader >>>')
+    $hasExpectedConfig = $content.Contains($expectedConfig)
+    $hasExpectedDirectory = $content.Contains($expectedDirectory)
+
+    if ($hasManagedMarker -and $hasExpectedConfig -and $hasExpectedDirectory) {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status 'pass' -Detail "Loader points to $sourceFull"
+    }
+
+    return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint does not load repository config: $targetFull"
+}
 function Test-InstallTarget {
     [CmdletBinding()]
     param(
@@ -276,6 +334,7 @@ else {
 }
 
 $results.Add((Test-InstallTarget -Name 'Installed WezTerm link' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Strict ([bool] $StrictInstallState)))
+$results.Add((Test-WezTermEntrypoint -SourceConfig $paths.Source.WezTermConfig -SourceDirectory $paths.Source.WezTerm -TargetConfig $paths.Install.WezTermEntrypoint -Strict ([bool] $StrictInstallState)))
 $results.Add((Test-InstallTarget -Name 'Installed Oh My Posh link' -Source $paths.Source.OhMyPosh -Target $paths.Install.OhMyPosh -Strict ([bool] $StrictInstallState)))
 Write-Host ''
 Write-Host 'Check results'

@@ -3,8 +3,6 @@ local wezterm = require 'wezterm'
 local M = {}
 
 function M.apply_to_config(config)
-  config.status_update_interval = 500
-
   local act = wezterm.action
 
   local pet_bg = '#21182e'
@@ -565,6 +563,43 @@ function M.apply_to_config(config)
     return pad .. '.'
   end
 
+  function M.render_segment()
+    if wezterm.GLOBAL.dragon_pet_enabled == false then
+      return {}
+    end
+
+    wezterm.GLOBAL.dragon_pet_frame = (wezterm.GLOBAL.dragon_pet_frame or 0) + 1
+
+    local mode = wezterm.GLOBAL.dragon_pet_mode or get_pet_idle_mode()
+    local ticks = wezterm.GLOBAL.dragon_pet_ticks or 0
+
+    if ticks <= 0 then
+      mode = get_pet_idle_mode()
+      wezterm.GLOBAL.dragon_pet_mode = mode
+    else
+      wezterm.GLOBAL.dragon_pet_ticks = ticks - 1
+    end
+
+    local pet = dragon_pet[mode] or dragon_pet.sleep
+    local frame_index = ((wezterm.GLOBAL.dragon_pet_frame - 1) % #pet.frames) + 1
+    local text = pet.frames[frame_index]
+    local target_width = pet.width or frame_width(text)
+
+    return {
+      { Foreground = { Color = pet.fg } },
+      { Background = { Color = pet_bg } },
+      { Text = ' ' .. text },
+
+      { Foreground = { Color = pet_bg } },
+      { Background = { Color = pet_bg } },
+      { Text = hidden_pad(text, target_width) },
+
+      { Foreground = { Color = pet.fg } },
+      { Background = { Color = pet_bg } },
+      { Text = ' ' },
+    }
+  end
+
   local dragon_event_modes = {
     success = 'success',
     failed = 'failed',
@@ -617,7 +652,6 @@ function M.apply_to_config(config)
 
     if normalized == 'off' or normalized == 'false' or normalized == '0' then
       wezterm.GLOBAL.dragon_pet_enabled = false
-      window:set_right_status('')
       return
     end
 
@@ -671,42 +705,7 @@ function M.apply_to_config(config)
     end
   end)
 
-  wezterm.on('update-status', function(window, pane)
-    if wezterm.GLOBAL.dragon_pet_enabled == false then
-      window:set_right_status('')
-      return
-    end
-    wezterm.GLOBAL.dragon_pet_frame = (wezterm.GLOBAL.dragon_pet_frame or 0) + 1
 
-    local mode = wezterm.GLOBAL.dragon_pet_mode or get_pet_idle_mode()
-    local ticks = wezterm.GLOBAL.dragon_pet_ticks or 0
-
-    if ticks <= 0 then
-      mode = get_pet_idle_mode()
-      wezterm.GLOBAL.dragon_pet_mode = mode
-    else
-      wezterm.GLOBAL.dragon_pet_ticks = ticks - 1
-    end
-
-    local pet = dragon_pet[mode] or dragon_pet.sleep
-    local frame_index = ((wezterm.GLOBAL.dragon_pet_frame - 1) % #pet.frames) + 1
-    local text = pet.frames[frame_index]
-    local target_width = pet.width or frame_width(text)
-
-    window:set_right_status(wezterm.format {
-      { Foreground = { Color = pet.fg } },
-      { Background = { Color = pet_bg } },
-      { Text = ' ' .. text },
-
-      { Foreground = { Color = pet_bg } },
-      { Background = { Color = pet_bg } },
-      { Text = hidden_pad(text, target_width) },
-
-      { Foreground = { Color = pet.fg } },
-      { Background = { Color = pet_bg } },
-      { Text = ' ' },
-    })
-  end)
 end
 
 return M

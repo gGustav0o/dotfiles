@@ -49,14 +49,17 @@ Install targets - пользовательские пути конкретной
 | Назначение | Target |
 | --- | --- |
 | WezTerm config directory | `$HOME\.config\wezterm` |
+| WezTerm active entrypoint | `$env:WEZTERM_CONFIG_FILE`, если задан; иначе `$HOME\.wezterm.lua` |
 | Oh My Posh config directory | `$HOME\.config\oh-my-posh` |
 | PowerShell profile loader | `$PROFILE.CurrentUserCurrentHost` |
 
 Правила:
 
 - `scripts/lib/paths.ps1` является source of truth для install/check scripts.
-- `powershell/modules/paths.ps1` является source of truth для runtime PowerShell profile helpers.`r`n- `wezterm/modules/paths.lua` является source of truth для runtime WezTerm paths.
-- Обычные profile helpers не должны собирать пути к файлам репозитория вручную.`r`n- WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
+- `powershell/modules/paths.ps1` является source of truth для runtime PowerShell profile helpers.
+- `wezterm/modules/paths.lua` является source of truth для runtime WezTerm paths.
+- Обычные profile helpers не должны собирать пути к файлам репозитория вручную.
+- WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
 - Machine-local absolute paths не должны появляться в profile/scripts logic, кроме вычисленных install targets.
 
 Runtime PowerShell paths доступны через `$global:DotfilesPaths`:
@@ -68,7 +71,9 @@ $global:DotfilesPaths.OhMyPoshConfig
 $global:DotfilesPaths.TerminalTheme
 ```
 
-Например, `edit-wezterm` открывает `$global:DotfilesPaths.WezTermConfig`, а Oh My Posh module использует `$global:DotfilesPaths.OhMyPoshConfig`.`r`n`r`nRuntime WezTerm paths доступны через `wezterm/modules/paths.lua`:
+Например, `edit-wezterm` открывает `$global:DotfilesPaths.WezTermConfig`, а Oh My Posh module использует `$global:DotfilesPaths.OhMyPoshConfig`.
+
+Runtime WezTerm paths доступны через `wezterm/modules/paths.lua`:
 
 ```lua
 local paths = require 'modules.paths'
@@ -87,11 +92,14 @@ paths.terminal_theme
 
 | Компонент | Источник в репозитории | Цель на машине |
 | --- | --- | --- |
-| WezTerm | `wezterm` | `$HOME\.config\wezterm` |
+| WezTerm config directory | `wezterm` | `$HOME\.config\wezterm` |
+| WezTerm active entrypoint | `wezterm\wezterm.lua` через managed Lua loader | `$env:WEZTERM_CONFIG_FILE`, если задан; иначе `$HOME\.wezterm.lua` |
 | Oh My Posh | `oh-my-posh` | `$HOME\.config\oh-my-posh` |
 | PowerShell profile loader | `powershell\Microsoft.PowerShell_profile.ps1` | `$PROFILE.CurrentUserCurrentHost` |
 
-WezTerm линкуется всей директорией. Это принципиально: `wezterm\wezterm.lua` загружает Lua-модули из `wezterm\modules` через `wezterm.config_dir`.
+WezTerm линкуется всей директорией. Это принципиально: `wezterm\wezterm.lua` загружает Lua-модули из `wezterm\modules` через runtime config directory.
+
+Отдельно установщик управляет active entrypoint-файлом WezTerm. Если задан `$env:WEZTERM_CONFIG_FILE`, loader ставится именно туда. Если переменная не задана, loader ставится в `$HOME\.wezterm.lua`. Это важно, потому что такой entrypoint имеет приоритет над `$HOME\.config\wezterm\wezterm.lua` и иначе может скрыть изменения из репозитория.
 
 Oh My Posh тоже линкуется всей директорией. PowerShell profile ожидает тему по пути `$HOME\.config\oh-my-posh\obsidian-violet-compact.omp.json`.
 
@@ -268,6 +276,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `Oh My Posh config` | `oh-my-posh config export` принимает theme config. |
 | `Repository media asset` | Ожидаемый asset `media\terminal-themes\nagatoro_dark.png` существует. |
 | `Installed WezTerm link` | `$HOME\.config\wezterm` указывает на `wezterm` в репозитории. |
+| `Active WezTerm entrypoint` | Активный config entrypoint WezTerm загружает `wezterm\wezterm.lua` из репозитория. |
 | `Installed Oh My Posh link` | `$HOME\.config\oh-my-posh` указывает на `oh-my-posh` в репозитории. |
 
 ### Статусы Проверки
