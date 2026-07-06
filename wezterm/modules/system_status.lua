@@ -257,7 +257,7 @@ function M.render_battery_segment()
     color = colors.warning
   end
 
-  return render_text_segment('BAT ' .. percentage .. '%', color)
+  return render_text_segment('電 ' .. percentage .. '%', color)
 end
 
 function M.render_cpu_temperature_segment()
@@ -275,7 +275,7 @@ function M.render_cpu_temperature_segment()
     color = colors.warning
   end
 
-  return render_text_segment('CPU ' .. temperature .. 'C', color)
+  return render_text_segment('熱 ' .. temperature .. 'C', color)
 end
 
 return M
