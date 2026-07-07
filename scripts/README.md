@@ -36,6 +36,12 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -SkipPowerShellProfile
 ```
 
+Заменить текущий PowerShell profile на минимальный managed loader, сохранив старый профиль в backup:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
+```
+
 `-NoProfile` важен: так текущий пользовательский профиль не влияет на поведение установщика.
 
 ## Path Contract
@@ -114,6 +120,8 @@ PowerShell profile не заменяется symlink-ом. Установщик 
 
 Это оставляет возможность хранить локальные настройки в пользовательском профиле и одновременно грузить профиль из репозитория.
 
+Если текущий profile уже содержит устаревшую полную копию этих dotfiles, используй `-ReplacePowerShellProfile`. В этом режиме установщик копирует старый profile в timestamped backup и оставляет в активном profile только managed loader block. Это убирает дублирование и предотвращает ошибки от старых локальных блоков, например раннего `Set-PSReadLineOption` без interactive guard.
+
 ### Runtime PowerShell Profile
 
 `powershell\Microsoft.PowerShell_profile.ps1` загружает профиль как набор небольших модулей из `powershell\modules`.
@@ -171,6 +179,26 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -SkipPowerShellProfile
+```
+
+#### `-ReplacePowerShellProfile`
+
+Заменяет текущий PowerShell profile минимальным managed loader-файлом после backup существующего profile.
+
+Это явный opt-in режим для случая, когда `$PROFILE.CurrentUserCurrentHost` содержит старую скопированную версию dotfiles и loader block в конце. Без этого PowerShell сначала выполнит старый локальный код, а только потом загрузит актуальный профиль из репозитория.
+
+`-ReplacePowerShellProfile` нельзя использовать вместе с `-SkipPowerShellProfile`.
+
+Проверить план:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile -WhatIf
+```
+
+Применить:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
 ```
 
 ### Проверка Зависимостей
@@ -298,6 +326,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `PowerShell blocked files` | У `.ps1` файлов нет `Zone.Identifier`, из-за которого `RemoteSigned` требует подпись. |
 | `PowerShell syntax` | Все `powershell/**/*.ps1` и `scripts/**/*.ps1` парсятся PowerShell parser-ом. |
 | `PowerShell profile modules` | Все module references из `powershell\Microsoft.PowerShell_profile.ps1` существуют. |
+| `Active PowerShell profile` | Активный `$PROFILE.CurrentUserCurrentHost` содержит managed loader на профиль из репозитория и предупреждает о старом unmanaged `Set-PSReadLineOption` вне loader block. |
 | `WezTerm config` | `wezterm --config-file wezterm\wezterm.lua show-keys --lua` завершается успешно. |
 | `CPU temperature sensor` | Для statusline доступен CPU temperature provider. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. |
 | `Oh My Posh JSON` | Theme JSON читается через `ConvertFrom-Json`. |

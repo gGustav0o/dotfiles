@@ -18,6 +18,12 @@ is appended.
 .PARAMETER SkipPowerShellProfile
 Skips creation or update of the PowerShell profile loader block.
 
+.PARAMETER ReplacePowerShellProfile
+Replaces the current PowerShell profile with a minimal managed loader after
+copying the existing profile to a timestamped backup. Use this when the active
+profile already contains stale copied dotfiles and should become only an
+entrypoint into this repository.
+
 .EXAMPLE
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -WhatIf
 
@@ -34,6 +40,12 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -SkipPowerShellProfile
 
 Installs linked terminal config directories without touching the PowerShell
 profile.
+
+.EXAMPLE
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
+
+Backs up the current PowerShell profile and replaces it with only the managed
+loader block.
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
@@ -41,10 +53,17 @@ param(
     [switch] $Force,
 
     [Parameter()]
-    [switch] $SkipPowerShellProfile
+    [switch] $SkipPowerShellProfile,
+
+    [Parameter()]
+    [switch] $ReplacePowerShellProfile
 )
 
 Set-StrictMode -Version Latest
+
+if ($SkipPowerShellProfile -and $ReplacePowerShellProfile) {
+    throw '-SkipPowerShellProfile and -ReplacePowerShellProfile cannot be used together.'
+}
 
 $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
@@ -239,7 +258,10 @@ function Set-PowerShellProfileLoader {
         [string] $SourceProfile,
 
         [Parameter(Mandatory = $true)]
-        [string] $TargetProfile
+        [string] $TargetProfile,
+
+        [Parameter()]
+        [switch] $Replace
     )
 
     $sourceFull = Resolve-DotfilesFullPath -Path $SourceProfile
@@ -282,6 +304,20 @@ function Set-PowerShellProfileLoader {
 
     $content = Get-Content -LiteralPath $targetFull -Raw
     $pattern = '(?s)' + [regex]::Escape($beginMarker) + '.*?' + [regex]::Escape($endMarker)
+
+    if ($Replace) {
+        if ($content.TrimEnd() -eq $loaderBlock) {
+            return New-InstallResult -Name 'PowerShell profile' -Status 'exists' -Target $targetFull -Detail 'Profile is already a minimal managed loader.'
+        }
+
+        $backupPath = Copy-DotfilesFileBackup -Path $targetFull -WhatIf:$WhatIfPreference
+
+        if ($PSCmdlet.ShouldProcess($targetFull, 'Replace PowerShell profile with managed loader')) {
+            Set-Content -LiteralPath $targetFull -Value ($loaderBlock + $lineEnding) -NoNewline -Encoding utf8
+        }
+
+        return New-InstallResult -Name 'PowerShell profile' -Status 'updated' -Target $targetFull -Detail "Copied existing profile to $backupPath and replaced it with a managed loader."
+    }
 
     if ($content -match $pattern) {
         $updated = [regex]::Replace($content, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($match) $loaderBlock }, 1)
@@ -330,7 +366,7 @@ if ($SkipPowerShellProfile) {
     $installResults.Add((New-InstallResult -Name 'PowerShell profile' -Status 'skipped' -Target $paths.Install.PowerShellProfile -Detail 'Skipped by -SkipPowerShellProfile.'))
 }
 else {
-    $installResults.Add((Set-PowerShellProfileLoader -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -WhatIf:$WhatIfPreference))
+    $installResults.Add((Set-PowerShellProfileLoader -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Replace:$ReplacePowerShellProfile -WhatIf:$WhatIfPreference))
 }
 
 Write-Host ''

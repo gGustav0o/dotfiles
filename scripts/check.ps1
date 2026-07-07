@@ -269,6 +269,196 @@ function Convert-DotfilesPathToLuaLiteralValue {
     return (Resolve-DotfilesFullPath -Path $Path).Replace('\', '/')
 }
 
+function Get-DotfilesManagedBlockRanges {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Content,
+
+        [Parameter(Mandatory = $true)]
+        [string] $BeginMarker,
+
+        [Parameter(Mandatory = $true)]
+        [string] $EndMarker
+    )
+
+    $ranges = @()
+    $lines = $Content -split '\r?\n'
+    $startLine = $null
+
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        $lineNumber = $index + 1
+        $line = $lines[$index]
+
+        if ($null -eq $startLine -and $line.Contains($BeginMarker)) {
+            $startLine = $lineNumber
+            continue
+        }
+
+        if ($null -ne $startLine -and $line.Contains($EndMarker)) {
+            $ranges += [pscustomobject]@{
+                Start = $startLine
+                End   = $lineNumber
+            }
+            $startLine = $null
+        }
+    }
+
+    if ($null -ne $startLine) {
+        $ranges += [pscustomobject]@{
+            Start = $startLine
+            End   = $lines.Count
+        }
+    }
+
+    return @($ranges)
+}
+
+function Test-DotfilesLineInRange {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $LineNumber,
+
+        [Parameter()]
+        [object[]] $Ranges = @()
+    )
+
+    foreach ($range in @($Ranges)) {
+        if ($LineNumber -ge $range.Start -and $LineNumber -le $range.End) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Get-UnmanagedPowerShellProfileRisks {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Content,
+
+        [Parameter()]
+        [object[]] $ManagedRanges = @()
+    )
+
+    $risks = @()
+    $lines = $Content -split '\r?\n'
+
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        $lineNumber = $index + 1
+
+        if (Test-DotfilesLineInRange -LineNumber $lineNumber -Ranges $ManagedRanges) {
+            continue
+        }
+
+        if ($lines[$index].TrimStart().StartsWith('#')) {
+            continue
+        }
+
+        if ($lines[$index] -match '\bSet-PSReadLineOption\b') {
+            $risks += [pscustomobject]@{
+                Name = 'Set-PSReadLineOption'
+                Line = $lineNumber
+            }
+        }
+    }
+
+    return @($risks)
+}
+
+function Test-PowerShellManagedProfileLoaderLine {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Content,
+
+        [Parameter()]
+        [object[]] $ManagedRanges = @(),
+
+        [Parameter(Mandatory = $true)]
+        [string] $SourceProfile
+    )
+
+    $lines = $Content -split '\r?\n'
+    $escapedSource = [regex]::Escape($SourceProfile.Replace("'", "''"))
+    $loaderPattern = "^\s*\.\s*'$escapedSource'\s*(?:#.*)?$"
+
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        $lineNumber = $index + 1
+
+        if (-not (Test-DotfilesLineInRange -LineNumber $lineNumber -Ranges $ManagedRanges)) {
+            continue
+        }
+
+        if ($lines[$index] -match $loaderPattern) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Test-PowerShellProfileEntrypoint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $SourceProfile,
+
+        [Parameter(Mandatory = $true)]
+        [string] $TargetProfile,
+
+        [Parameter(Mandatory = $true)]
+        [bool] $Strict
+    )
+
+    $sourceFull = Resolve-DotfilesFullPath -Path $SourceProfile
+    $targetFull = Resolve-DotfilesFullPath -Path $TargetProfile
+    $statusOnMismatch = if ($Strict) { 'fail' } else { 'warn' }
+
+    if (-not (Test-Path -LiteralPath $sourceFull)) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status 'fail' -Detail "Repository profile is missing: $sourceFull"
+    }
+
+    if (Test-DotfilesSamePath -Left $sourceFull -Right $targetFull) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status 'pass' -Detail 'Active profile points directly at the repository profile.'
+    }
+
+    if (-not (Test-Path -LiteralPath $targetFull)) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Active profile is not installed: $targetFull"
+    }
+
+    $targetItem = Get-Item -LiteralPath $targetFull -Force
+
+    if ($targetItem.PSIsContainer) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Active profile path is a directory: $targetFull"
+    }
+
+    $content = Get-Content -LiteralPath $targetFull -Raw
+    $beginMarker = '# >>> dotfiles managed profile loader >>>'
+    $endMarker = '# <<< dotfiles managed profile loader <<<'
+    $managedRanges = @(Get-DotfilesManagedBlockRanges -Content $content -BeginMarker $beginMarker -EndMarker $endMarker)
+    $hasManagedBlock = $managedRanges.Count -gt 0 -and $content.Contains($beginMarker) -and $content.Contains($endMarker)
+    $hasExpectedLoader = Test-PowerShellManagedProfileLoaderLine -Content $content -ManagedRanges $managedRanges -SourceProfile $sourceFull
+
+    if (-not $hasManagedBlock -or -not $hasExpectedLoader) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Active profile does not load repository profile: $targetFull"
+    }
+
+    $risks = @(Get-UnmanagedPowerShellProfileRisks -Content $content -ManagedRanges $managedRanges)
+
+    if ($risks.Count -gt 0) {
+        $riskLines = ($risks | ForEach-Object { "$($_.Name) on line $($_.Line)" }) -join '; '
+        return New-CheckResult -Name 'Active PowerShell profile' -Status 'warn' -Detail "Managed loader is correct, but active profile contains unmanaged PSReadLine configuration outside the loader block: $riskLines"
+    }
+
+    return New-CheckResult -Name 'Active PowerShell profile' -Status 'pass' -Detail "Managed loader points to $sourceFull"
+}
+
 function Test-WezTermEntrypoint {
     [CmdletBinding()]
     param(
@@ -397,6 +587,8 @@ else {
     $missing = $missingModules | ForEach-Object { "$($_.RelativePath) on line $($_.Line)" }
     Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'fail' -Detail ($missing -join '; ')
 }
+
+$results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
     $weztermResult = Test-ExternalCommand -Name 'wezterm' -Command {
