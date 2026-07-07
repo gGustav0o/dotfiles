@@ -33,7 +33,6 @@ function M.apply_to_config(config)
         return
       end
 
-      active = true
       pane:send_text('ritual\r')
     end),
   })
