@@ -14,7 +14,13 @@
       "eza",
       "nano",
       "psreadline",
-      "terminal-icons"
+      "terminal-icons",
+      "bat",
+      "fd",
+      "fzf",
+      "zoxide",
+      "delta",
+      "jq"
     ],
     "Full": [
       "pwsh",
@@ -25,10 +31,25 @@
       "nano",
       "psreadline",
       "terminal-icons",
-      "7zip",
       "bat",
+      "fd",
       "fzf",
       "zoxide",
+      "delta",
+      "jq",
+      "7zip",
+      "yazi",
+      "broot",
+      "gh",
+      "lazygit",
+      "yq",
+      "just",
+      "hyperfine",
+      "tokei",
+      "dust",
+      "bottom",
+      "sd",
+      "ouch",
       "temperature-monitor"
     ]
   },
@@ -181,6 +202,38 @@
       }
     },
     {
+      "id": "yazi",
+      "name": "Yazi",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "terminal file management"
+      ],
+      "detect": {
+        "command": "yazi"
+      },
+      "install": {
+        "method": "winget",
+        "id": "sxyazi.yazi"
+      }
+    },
+    {
+      "id": "broot",
+      "name": "broot",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "directory tree navigation"
+      ],
+      "detect": {
+        "command": "broot"
+      },
+      "install": {
+        "method": "winget",
+        "id": "Canop.broot"
+      }
+    },
+    {
       "id": "bat",
       "name": "bat",
       "kind": "cli",
@@ -194,6 +247,23 @@
       "install": {
         "method": "winget",
         "id": "sharkdp.bat"
+      }
+    },
+    {
+      "id": "fd",
+      "name": "fd",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "file search workflows",
+        "fzf source integration"
+      ],
+      "detect": {
+        "command": "fd"
+      },
+      "install": {
+        "method": "winget",
+        "id": "sharkdp.fd"
       }
     },
     {
@@ -226,6 +296,201 @@
       "install": {
         "method": "winget",
         "id": "ajeetdsouza.zoxide"
+      }
+    },
+    {
+      "id": "delta",
+      "name": "delta",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "git diff pager",
+        "git show pager"
+      ],
+      "detect": {
+        "command": "delta"
+      },
+      "install": {
+        "method": "winget",
+        "id": "dandavison.delta"
+      }
+    },
+    {
+      "id": "jq",
+      "name": "jq",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "JSON inspection",
+        "scripted JSON transformations"
+      ],
+      "detect": {
+        "command": "jq"
+      },
+      "install": {
+        "method": "winget",
+        "id": "jqlang.jq"
+      }
+    },
+    {
+      "id": "gh",
+      "name": "GitHub CLI",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "GitHub workflows"
+      ],
+      "detect": {
+        "command": "gh"
+      },
+      "install": {
+        "method": "winget",
+        "id": "GitHub.cli"
+      }
+    },
+    {
+      "id": "lazygit",
+      "name": "lazygit",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "interactive git workflows"
+      ],
+      "detect": {
+        "command": "lazygit"
+      },
+      "install": {
+        "method": "winget",
+        "id": "JesseDuffield.lazygit"
+      }
+    },
+    {
+      "id": "yq",
+      "name": "yq",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "YAML inspection",
+        "structured config transformations"
+      ],
+      "detect": {
+        "command": "yq"
+      },
+      "install": {
+        "method": "winget",
+        "id": "MikeFarah.yq"
+      }
+    },
+    {
+      "id": "just",
+      "name": "just",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "project command runner"
+      ],
+      "detect": {
+        "command": "just"
+      },
+      "install": {
+        "method": "winget",
+        "id": "Casey.Just"
+      }
+    },
+    {
+      "id": "hyperfine",
+      "name": "hyperfine",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "command benchmarking"
+      ],
+      "detect": {
+        "command": "hyperfine"
+      },
+      "install": {
+        "method": "winget",
+        "id": "sharkdp.hyperfine"
+      }
+    },
+    {
+      "id": "tokei",
+      "name": "tokei",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "code statistics"
+      ],
+      "detect": {
+        "command": "tokei"
+      },
+      "install": {
+        "method": "winget",
+        "id": "XAMPPRocky.tokei"
+      }
+    },
+    {
+      "id": "dust",
+      "name": "dust",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "disk usage analysis"
+      ],
+      "detect": {
+        "command": "dust"
+      },
+      "install": {
+        "method": "winget",
+        "id": "bootandy.dust"
+      }
+    },
+    {
+      "id": "bottom",
+      "name": "bottom",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "system monitoring"
+      ],
+      "detect": {
+        "command": "btm"
+      },
+      "install": {
+        "method": "winget",
+        "id": "Clement.bottom"
+      }
+    },
+    {
+      "id": "sd",
+      "name": "sd",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "simple text replacements"
+      ],
+      "detect": {
+        "command": "sd"
+      },
+      "install": {
+        "method": "winget",
+        "id": "chmln.sd"
+      }
+    },
+    {
+      "id": "ouch",
+      "name": "ouch",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "archive workflows"
+      ],
+      "detect": {
+        "command": "ouch"
+      },
+      "install": {
+        "method": "winget",
+        "id": "ouch-org.ouch"
       }
     },
     {

@@ -45,8 +45,10 @@ Set-StrictMode -Version Latest
 $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
+$progressLibrary = Join-Path $scriptRoot 'lib\progress.ps1'
 
 . $extensionsLibrary
+. $progressLibrary
 
 $catalog = Get-DotfilesExtensionCatalog -RepositoryRoot $repoRoot
 $selection = Resolve-DotfilesExtensionSelection `
@@ -56,16 +58,31 @@ $selection = Resolve-DotfilesExtensionSelection `
     -ExcludeExtension $ExcludeExtension
 
 $results = New-Object System.Collections.Generic.List[object]
+$totalSteps = $selection.SelectedIds.Count + $selection.DisabledIds.Count
+$progressState = New-DotfilesProgressState -Activity 'Bootstrap terminal extensions' -Total $totalSteps
+
+Write-DotfilesProgressHeader `
+    -Title "Bootstrap profile: $($selection.Profile)" `
+    -Detail "Selected: $($selection.SelectedIds.Count); disabled: $($selection.DisabledIds.Count); WhatIf: $WhatIfPreference"
 
 foreach ($id in $selection.SelectedIds) {
     $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
-    $results.Add((Install-DotfilesExtension -Catalog $catalog -Extension $extension -WhatIf:$WhatIfPreference))
+    Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+    $result = Install-DotfilesExtension -Catalog $catalog -Extension $extension -WhatIf:$WhatIfPreference
+    $results.Add($result)
+    Write-DotfilesProgressStepResult -State $progressState -Result $result
 }
 
 foreach ($id in $selection.DisabledIds) {
     $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
-    $results.Add((New-DotfilesExtensionResult -Extension $extension -Status 'disabled' -Detail 'Disabled by selection.'))
+    Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'disabled by selection'
+    $result = New-DotfilesExtensionResult -Extension $extension -Status 'disabled' -Detail 'Disabled by selection.'
+    $results.Add($result)
+    Write-DotfilesProgressStepResult -State $progressState -Result $result
 }
+
+Complete-DotfilesProgress -State $progressState
+Write-DotfilesProgressSummary -Results @($results.ToArray()) -Title 'Bootstrap summary'
 
 Write-Host ''
 Write-Host "Bootstrap results ($($selection.Profile))"

@@ -527,6 +527,20 @@ pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -Profile Full -ExcludeExtens
 
 Bootstrap поддерживает `-WhatIf`. Все install operations идут через manifest и возвращают structured results.
 
+Во время выполнения bootstrap печатает понятный plain progress:
+
+```text
+Bootstrap profile: Default
+Selected: 14; disabled: 0; WhatIf: False
+[1/14] pwsh - checking (PowerShell 7)
+[1/14] pwsh - exists - C:\Program Files\PowerShell\7\pwsh.exe
+...
+Bootstrap summary
+exists: 8, installed: 6
+```
+
+Этот вывод намеренно отделен от install logic. Форматирование находится в `scripts/lib/progress.ps1`, а detection/install logic остается в `scripts/lib/extensions.ps1`.
+
 ## setup.ps1
 
 `setup.ps1` - высокоуровневый сценарий для новой машины, где уже есть `git` и `winget`.
