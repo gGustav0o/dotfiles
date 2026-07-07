@@ -19,8 +19,8 @@ Additional extension ids to install.
 Extension ids to skip for this bootstrap run.
 
 .PARAMETER OutputMode
-Controls bootstrap progress output. Auto currently uses Plain; Tui can be
-requested explicitly and falls back to Plain when the terminal is not suitable.
+Controls bootstrap progress output. Auto uses Tui in suitable interactive
+terminals and falls back to Plain otherwise.
 
 .EXAMPLE
 pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -WhatIf
@@ -69,7 +69,17 @@ $selection = Resolve-DotfilesExtensionSelection `
 
 $results = New-Object System.Collections.Generic.List[object]
 $totalSteps = $selection.SelectedIds.Count + $selection.DisabledIds.Count
-$resolvedOutputMode = if ($OutputMode -eq 'Auto') { 'Plain' } else { $OutputMode }
+$resolvedOutputMode = if ($OutputMode -eq 'Auto') {
+    if (Test-DotfilesTuiSupported) {
+        'Tui'
+    }
+    else {
+        'Plain'
+    }
+}
+else {
+    $OutputMode
+}
 
 if ($resolvedOutputMode -eq 'Tui' -and -not (Test-DotfilesTuiSupported)) {
     Write-Warning 'TUI output is not available in this terminal. Falling back to Plain output.'
@@ -84,7 +94,8 @@ if ($resolvedOutputMode -eq 'Tui') {
     $tuiState = New-DotfilesTuiState `
         -FrameSet $frameSet `
         -Title "Bootstrap profile: $($selection.Profile)" `
-        -Total $totalSteps
+        -Total $totalSteps `
+        -Theme (New-DotfilesTuiObsidianRitualTheme)
 }
 else {
     $progressState = New-DotfilesProgressState -Activity 'Bootstrap terminal extensions' -Total $totalSteps

@@ -279,6 +279,91 @@ function Get-DotfilesTuiAmbientRightStyle {
     return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Right'
 }
 
+function New-DotfilesTuiObsidianRitualTheme {
+    [CmdletBinding()]
+    param()
+
+    $muted = New-DotfilesTuiTextStyle -Foreground '#6b6078' -Dim
+    $right = New-DotfilesTuiTextStyle -Foreground '#c9c2d3'
+    $accent = New-DotfilesTuiTextStyle -Foreground '#c77dff'
+    $bright = New-DotfilesTuiTextStyle -Foreground '#dda0ff' -Bold
+    $cyan = New-DotfilesTuiTextStyle -Foreground '#73f4e2'
+    $seal = New-DotfilesTuiTextStyle -Foreground '#8fbcff'
+    $ember = New-DotfilesTuiTextStyle -Foreground '#ff9f43'
+
+    return [pscustomobject]@{
+        FramePulse   = @(
+            '#493664'
+            '#6b4b91'
+            '#8f5fd1'
+            '#c77dff'
+            '#dda0ff'
+            '#73f4e2'
+            '#dda0ff'
+            '#8f5fd1'
+            '#6b4b91'
+        )
+        Divider      = New-DotfilesTuiTextStyle -Foreground '#493664' -Dim
+        Title        = $bright
+        Right        = $right
+        Muted        = $muted
+        Accent       = $accent
+        Cyan         = $cyan
+        Seal         = $seal
+        Ember        = $ember
+        GetRightStyle = {
+            param(
+                [string] $Line,
+                [int] $Row,
+                [object] $State,
+                [object] $Theme
+            )
+
+            if ($Row -eq 0) {
+                return $Theme.Title
+            }
+
+            if ([string]::IsNullOrWhiteSpace($Line)) {
+                return $Theme.Muted
+            }
+
+            if ($Line.StartsWith('::')) {
+                return $Theme.Accent
+            }
+
+            if ($Line.StartsWith('>')) {
+                return $Theme.Cyan
+            }
+
+            if ($Line -match '^\s') {
+                return $Theme.Muted
+            }
+
+            if ($Line -match '\b(OPEN|SEALED)\b') {
+                return $Theme.Seal
+            }
+
+            if ($Line -match '\b(flare|crown|BurnWithoutSmoke|noiseless-fire)\b') {
+                return $Theme.Ember
+            }
+
+            if ($Line -match '\b(error|failed|fail)\b') {
+                return $Theme.Ember
+            }
+
+            if ($Line -match '\b(exists|installed|complete|success|would-install|would-link)\b') {
+                return $Theme.Seal
+            }
+
+            if ($Line -match '^(Step|Current|Name|State|Log|Summary):?') {
+                return $Theme.Accent
+            }
+
+            return $Theme.Right
+        }
+    }
+}
+
 function Get-DotfilesTuiConsoleSize {
     [CmdletBinding()]
     param()
@@ -388,7 +473,11 @@ function New-DotfilesTuiState {
         [int] $LeftWidth = 42,
 
         [Parameter()]
-        [int] $LogLimit = 14
+        [int] $LogLimit = 14,
+
+        [Parameter()]
+        [AllowNull()]
+        [object] $Theme
     )
 
     $consoleSize = Get-DotfilesTuiConsoleSize
@@ -418,6 +507,7 @@ function New-DotfilesTuiState {
         CurrentState = 'idle'
         Lines        = New-Object System.Collections.Generic.List[string]
         Results      = New-Object System.Collections.Generic.List[object]
+        Theme        = $Theme
     }
 }
 
@@ -543,8 +633,16 @@ function Render-DotfilesTui {
 
         $left = Format-DotfilesTuiLine -Text $leftText -Width $leftWidth
         $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
+        $frameStyle = Get-DotfilesTuiFrameStyle -State $State
+        $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
+        $dividerStyle = Get-DotfilesTuiObjectProperty -Object $theme -Name 'Divider'
+        $rightStyle = Get-DotfilesTuiAmbientRightStyle -State $State -Line $rightText -Row $row
 
-        Write-Host "$left │ $right"
+        $left = Format-DotfilesTuiStyledText -Text $left -Style $frameStyle
+        $divider = Format-DotfilesTuiStyledText -Text '│' -Style $dividerStyle
+        $right = Format-DotfilesTuiStyledText -Text $right -Style $rightStyle
+
+        Write-Host "$left $divider $right"
     }
 }
 

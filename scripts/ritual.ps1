@@ -114,79 +114,6 @@ function Get-DotfilesRitualLines {
     )
 }
 
-function New-DotfilesRitualTheme {
-    [CmdletBinding()]
-    param()
-
-    $muted = New-DotfilesTuiTextStyle -Foreground '#6b6078' -Dim
-    $right = New-DotfilesTuiTextStyle -Foreground '#c9c2d3'
-    $accent = New-DotfilesTuiTextStyle -Foreground '#c77dff'
-    $bright = New-DotfilesTuiTextStyle -Foreground '#dda0ff' -Bold
-    $cyan = New-DotfilesTuiTextStyle -Foreground '#73f4e2'
-    $seal = New-DotfilesTuiTextStyle -Foreground '#8fbcff'
-    $ember = New-DotfilesTuiTextStyle -Foreground '#ff9f43'
-
-    return [pscustomobject]@{
-        FramePulse   = @(
-            '#493664'
-            '#6b4b91'
-            '#8f5fd1'
-            '#c77dff'
-            '#dda0ff'
-            '#73f4e2'
-            '#dda0ff'
-            '#8f5fd1'
-            '#6b4b91'
-        )
-        Divider      = New-DotfilesTuiTextStyle -Foreground '#493664' -Dim
-        Title        = $bright
-        Right        = $right
-        Muted        = $muted
-        Accent       = $accent
-        Cyan         = $cyan
-        Seal         = $seal
-        Ember        = $ember
-        GetRightStyle = {
-            param(
-                [string] $Line,
-                [int] $Row,
-                [object] $State,
-                [object] $Theme
-            )
-
-            if ($Row -eq 0) {
-                return $Theme.Title
-            }
-
-            if ([string]::IsNullOrWhiteSpace($Line)) {
-                return $Theme.Muted
-            }
-
-            if ($Line.StartsWith('::')) {
-                return $Theme.Accent
-            }
-
-            if ($Line.StartsWith('>')) {
-                return $Theme.Cyan
-            }
-
-            if ($Line -match '^\s') {
-                return $Theme.Muted
-            }
-
-            if ($Line -match '\b(OPEN|SEALED)\b') {
-                return $Theme.Seal
-            }
-
-            if ($Line -match '\b(flare|crown|BurnWithoutSmoke|noiseless-fire)\b') {
-                return $Theme.Ember
-            }
-
-            return $Theme.Right
-        }
-    }
-}
-
 if (-not $Force -and -not (Test-DotfilesTuiSupported -MinimumWidth 90 -MinimumHeight 24)) {
     Write-Warning 'Ritual TUI is not available in this terminal. Run in an interactive terminal with at least 90x24 cells, or pass -Force.'
     exit 1
@@ -197,7 +124,7 @@ $state = New-DotfilesTuiAmbientState `
     -FrameSet $frameSet `
     -Title 'DREAD SIGIL RITUAL' `
     -RightLineLimit 18 `
-    -Theme (New-DotfilesRitualTheme)
+    -Theme (New-DotfilesTuiObsidianRitualTheme)
 $escapeChar = [char] 27
 $tick = 0
 
