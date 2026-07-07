@@ -210,7 +210,15 @@ function New-DotfilesTuiState {
         RightWidth   = $rightWidth
         RenderHeight = $renderHeight
         LogLimit     = $LogLimit
-        LoopFrames   = @('loop-2', 'loop-3', 'loop-4', 'loop-5', 'loop-6')
+        LoopFrames   = @(
+            'loop-1', 'loop-13', 'loop-2', 'loop-3', 'loop-14', 'loop-4',
+            'loop-5', 'loop-15', 'loop-6', 'loop-16', 'loop-7', 'loop-17',
+            'loop-8', 'loop-18', 'loop-9', 'loop-10', 'loop-19', 'loop-11',
+            'loop-20', 'loop-12', 'loop-20', 'loop-11', 'loop-19', 'loop-10',
+            'loop-9', 'loop-18', 'loop-8', 'loop-17', 'loop-7', 'loop-16',
+            'loop-6', 'loop-15', 'loop-5', 'loop-4', 'loop-14', 'loop-3',
+            'loop-2', 'loop-13'
+        )
         LoopIndex    = 0
         HasRendered  = $false
         CurrentId    = ''
@@ -368,7 +376,7 @@ function Invoke-DotfilesTuiStepOperation {
 
         [Parameter()]
         [ValidateRange(25, 2000)]
-        [int] $TickMs = 120
+        [int] $TickMs = 130
     )
 
     Start-DotfilesTuiStep -State $State -Extension $Extension -Action $Action
@@ -381,8 +389,13 @@ function Invoke-DotfilesTuiStepOperation {
 
     try {
         while ($job.State -eq 'NotStarted' -or $job.State -eq 'Running') {
-            Render-DotfilesTui -State $State -FrameName (Get-DotfilesTuiNextLoopFrameName -State $State)
             Start-Sleep -Milliseconds $TickMs
+
+            if ($job.State -ne 'NotStarted' -and $job.State -ne 'Running') {
+                break
+            }
+
+            Render-DotfilesTui -State $State -FrameName (Get-DotfilesTuiNextLoopFrameName -State $State)
         }
 
         return @(Receive-Job -Job $job -ErrorAction Stop)
@@ -410,7 +423,6 @@ function Start-DotfilesTuiStep {
     $State.CurrentName = $Extension.name
     $State.CurrentState = $Action
     Add-DotfilesTuiLogLine -State $State -Line ("{0} - {1}" -f $Extension.id, $Action)
-    Render-DotfilesTui -State $State -FrameName 'loop-2'
 }
 
 function Complete-DotfilesTuiStep {
