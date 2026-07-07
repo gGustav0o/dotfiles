@@ -420,12 +420,16 @@ function New-DotfilesTuiObsidianRitualTheme {
                 return $Theme.Accent
             }
 
-            if ($Line.StartsWith('>')) {
-                return $Theme.Cyan
-            }
-
             if ($Line -match '^\s') {
                 return $Theme.Muted
+            }
+
+            if ($Line -match '\b(error|failed|fail)\b') {
+                return $Theme.Failed
+            }
+
+            if ($Line.StartsWith('>')) {
+                return $Theme.Cyan
             }
 
             if ($Line -match '\b(OPEN|SEALED)\b') {
@@ -433,10 +437,6 @@ function New-DotfilesTuiObsidianRitualTheme {
             }
 
             if ($Line -match '\b(flare|crown|BurnWithoutSmoke|noiseless-fire)\b') {
-                return $Theme.Ember
-            }
-
-            if ($Line -match '\b(error|failed|fail)\b') {
                 return $Theme.Ember
             }
 
