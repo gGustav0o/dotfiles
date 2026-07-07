@@ -193,7 +193,13 @@ function Set-WezTermConfigLoader {
     $sourceDirectoryFull = Resolve-DotfilesFullPath -Path $SourceDirectory
     $targetFull = Resolve-DotfilesFullPath -Path $TargetConfig
 
-    if (-not (Test-Path -LiteralPath $sourceFull)) {
+    $sourceState = Get-DotfilesPathState -Path $sourceFull
+
+    if ($null -ne $sourceState.Error) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot inspect repository WezTerm config: $($sourceState.Error)"
+    }
+
+    if (-not $sourceState.Exists) {
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'missing-source' -Target $targetFull -Detail 'Repository WezTerm config does not exist.'
     }
 
@@ -205,23 +211,43 @@ function Set-WezTermConfigLoader {
     $beginMarker = '-- >>> dotfiles managed wezterm loader >>>'
     $endMarker = '-- <<< dotfiles managed wezterm loader <<<'
 
-    New-DotfilesParentDirectory -Path $targetFull -WhatIf:$WhatIfPreference
+    $parentResult = New-DotfilesParentDirectory -Name 'WezTerm entrypoint parent' -Path $targetFull -WhatIf:$WhatIfPreference
 
-    if (-not (Test-Path -LiteralPath $targetFull)) {
+    if ($parentResult.Status -eq 'error') {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot prepare parent directory: $($parentResult.Detail)"
+    }
+
+    $targetState = Get-DotfilesPathState -Path $targetFull
+
+    if ($null -ne $targetState.Error) {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot inspect active WezTerm config: $($targetState.Error)"
+    }
+
+    if (-not $targetState.Exists) {
         if ($PSCmdlet.ShouldProcess($targetFull, 'Create WezTerm config loader')) {
-            Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8
+            try {
+                Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot create active WezTerm loader: $($_.Exception.Message)"
+            }
         }
 
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'created' -Target $targetFull -Detail 'Created active WezTerm loader.'
     }
 
-    $targetItem = Get-Item -LiteralPath $targetFull -Force
+    $targetItem = $targetState.Item
 
     if ($targetItem.PSIsContainer) {
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'conflict' -Target $targetFull -Detail 'Active WezTerm config path is a directory.'
     }
 
-    $content = Get-Content -LiteralPath $targetFull -Raw
+    try {
+        $content = Get-Content -LiteralPath $targetFull -Raw -ErrorAction Stop
+    }
+    catch {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot read active WezTerm config: $($_.Exception.Message)"
+    }
 
     if ($content.TrimEnd() -eq $loaderContent) {
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'exists' -Target $targetFull -Detail 'Loader file is already current.'
@@ -233,7 +259,12 @@ function Set-WezTermConfigLoader {
         $updated = [regex]::Replace($content, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($match) $loaderContent }, 1)
 
         if ($PSCmdlet.ShouldProcess($targetFull, 'Update managed WezTerm loader')) {
-            Set-Content -LiteralPath $targetFull -Value $updated -NoNewline -Encoding utf8
+            try {
+                Set-Content -LiteralPath $targetFull -Value $updated -NoNewline -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot update managed WezTerm loader: $($_.Exception.Message)"
+            }
         }
 
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'updated' -Target $targetFull -Detail 'Updated managed WezTerm loader.'
@@ -243,10 +274,20 @@ function Set-WezTermConfigLoader {
         return New-InstallResult -Name 'WezTerm entrypoint' -Status 'conflict' -Target $targetFull -Detail 'Active WezTerm config exists. Re-run with -Force to back it up and replace it with a loader.'
     }
 
-    $backupPath = Backup-DotfilesPath -Path $targetFull -WhatIf:$WhatIfPreference
+    try {
+        $backupPath = Backup-DotfilesPath -Path $targetFull -WhatIf:$WhatIfPreference
+    }
+    catch {
+        return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail $_.Exception.Message
+    }
 
     if ($PSCmdlet.ShouldProcess($targetFull, 'Create WezTerm config loader after backup')) {
-        Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8
+        try {
+            Set-Content -LiteralPath $targetFull -Value ($loaderContent + [Environment]::NewLine) -Encoding utf8 -ErrorAction Stop
+        }
+        catch {
+            return New-InstallResult -Name 'WezTerm entrypoint' -Status 'error' -Target $targetFull -Detail "Cannot create active WezTerm loader after backup: $($_.Exception.Message)"
+        }
     }
 
     return New-InstallResult -Name 'WezTerm entrypoint' -Status 'updated' -Target $targetFull -Detail "Moved existing config to $backupPath and created loader."
@@ -267,7 +308,13 @@ function Set-PowerShellProfileLoader {
     $sourceFull = Resolve-DotfilesFullPath -Path $SourceProfile
     $targetFull = Resolve-DotfilesFullPath -Path $TargetProfile
 
-    if (-not (Test-Path -LiteralPath $sourceFull)) {
+    $sourceState = Get-DotfilesPathState -Path $sourceFull
+
+    if ($null -ne $sourceState.Error) {
+        return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot inspect repository profile: $($sourceState.Error)"
+    }
+
+    if (-not $sourceState.Exists) {
         return New-InstallResult -Name 'PowerShell profile' -Status 'missing-source' -Target $targetFull -Detail 'Repository profile does not exist.'
     }
 
@@ -286,23 +333,43 @@ function Set-PowerShellProfileLoader {
         $endMarker
     ) -join $lineEnding
 
-    New-DotfilesParentDirectory -Path $targetFull -WhatIf:$WhatIfPreference
+    $parentResult = New-DotfilesParentDirectory -Name 'PowerShell profile parent' -Path $targetFull -WhatIf:$WhatIfPreference
 
-    if (-not (Test-Path -LiteralPath $targetFull)) {
+    if ($parentResult.Status -eq 'error') {
+        return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot prepare parent directory: $($parentResult.Detail)"
+    }
+
+    $targetState = Get-DotfilesPathState -Path $targetFull
+
+    if ($null -ne $targetState.Error) {
+        return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot inspect PowerShell profile: $($targetState.Error)"
+    }
+
+    if (-not $targetState.Exists) {
         if ($PSCmdlet.ShouldProcess($targetFull, 'Create PowerShell profile loader')) {
-            Set-Content -LiteralPath $targetFull -Value ($loaderBlock + $lineEnding) -Encoding utf8
+            try {
+                Set-Content -LiteralPath $targetFull -Value ($loaderBlock + $lineEnding) -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot create PowerShell profile loader: $($_.Exception.Message)"
+            }
         }
 
         return New-InstallResult -Name 'PowerShell profile' -Status 'created' -Target $targetFull -Detail 'Created loader profile.'
     }
 
-    $targetItem = Get-Item -LiteralPath $targetFull -Force
+    $targetItem = $targetState.Item
 
     if ($targetItem.PSIsContainer) {
         return New-InstallResult -Name 'PowerShell profile' -Status 'conflict' -Target $targetFull -Detail 'Target profile path is a directory.'
     }
 
-    $content = Get-Content -LiteralPath $targetFull -Raw
+    try {
+        $content = Get-Content -LiteralPath $targetFull -Raw -ErrorAction Stop
+    }
+    catch {
+        return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot read PowerShell profile: $($_.Exception.Message)"
+    }
     $pattern = '(?s)' + [regex]::Escape($beginMarker) + '.*?' + [regex]::Escape($endMarker)
 
     if ($Replace) {
@@ -310,10 +377,20 @@ function Set-PowerShellProfileLoader {
             return New-InstallResult -Name 'PowerShell profile' -Status 'exists' -Target $targetFull -Detail 'Profile is already a minimal managed loader.'
         }
 
-        $backupPath = Copy-DotfilesFileBackup -Path $targetFull -WhatIf:$WhatIfPreference
+        try {
+            $backupPath = Copy-DotfilesFileBackup -Path $targetFull -WhatIf:$WhatIfPreference
+        }
+        catch {
+            return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail $_.Exception.Message
+        }
 
         if ($PSCmdlet.ShouldProcess($targetFull, 'Replace PowerShell profile with managed loader')) {
-            Set-Content -LiteralPath $targetFull -Value ($loaderBlock + $lineEnding) -NoNewline -Encoding utf8
+            try {
+                Set-Content -LiteralPath $targetFull -Value ($loaderBlock + $lineEnding) -NoNewline -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot replace PowerShell profile: $($_.Exception.Message)"
+            }
         }
 
         return New-InstallResult -Name 'PowerShell profile' -Status 'updated' -Target $targetFull -Detail "Copied existing profile to $backupPath and replaced it with a managed loader."
@@ -327,17 +404,33 @@ function Set-PowerShellProfileLoader {
         }
 
         if ($PSCmdlet.ShouldProcess($targetFull, 'Update managed PowerShell profile loader block')) {
-            Set-Content -LiteralPath $targetFull -Value $updated -NoNewline -Encoding utf8
+            try {
+                Set-Content -LiteralPath $targetFull -Value $updated -NoNewline -Encoding utf8 -ErrorAction Stop
+            }
+            catch {
+                return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot update PowerShell profile loader block: $($_.Exception.Message)"
+            }
         }
 
         return New-InstallResult -Name 'PowerShell profile' -Status 'updated' -Target $targetFull -Detail 'Updated managed loader block.'
     }
 
-    $backupPath = Copy-DotfilesFileBackup -Path $targetFull -WhatIf:$WhatIfPreference
+    try {
+        $backupPath = Copy-DotfilesFileBackup -Path $targetFull -WhatIf:$WhatIfPreference
+    }
+    catch {
+        return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail $_.Exception.Message
+    }
+
     $nextContent = $content.TrimEnd() + $lineEnding + $lineEnding + $loaderBlock + $lineEnding
 
     if ($PSCmdlet.ShouldProcess($targetFull, 'Append PowerShell profile loader')) {
-        Set-Content -LiteralPath $targetFull -Value $nextContent -NoNewline -Encoding utf8
+        try {
+            Set-Content -LiteralPath $targetFull -Value $nextContent -NoNewline -Encoding utf8 -ErrorAction Stop
+        }
+        catch {
+            return New-InstallResult -Name 'PowerShell profile' -Status 'error' -Target $targetFull -Detail "Cannot append PowerShell profile loader: $($_.Exception.Message)"
+        }
     }
 
     return New-InstallResult -Name 'PowerShell profile' -Status 'updated' -Target $targetFull -Detail "Copied existing profile to $backupPath and appended loader block."
@@ -357,7 +450,7 @@ $dependencyResults.Add((Test-InstallModule -Name 'Terminal-Icons'))
 
 $paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
 
-New-DotfilesDirectory -Path $paths.Install.ConfigRoot -WhatIf:$WhatIfPreference
+$installResults.Add((New-DotfilesDirectory -Name 'Config root' -Path $paths.Install.ConfigRoot -WhatIf:$WhatIfPreference))
 
 $installResults.Add((New-DotfilesLink -Name 'WezTerm config' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))
 $installResults.Add((Set-WezTermConfigLoader -SourceConfig $paths.Source.WezTermConfig -SourceDirectory $paths.Source.WezTerm -TargetConfig $paths.Install.WezTermEntrypoint -Force:$Force -WhatIf:$WhatIfPreference))
@@ -379,8 +472,8 @@ Write-Host 'Install results'
 $installResults | Format-Table -AutoSize Name, Status, Target, Detail
 
 $missingRequired = @($dependencyResults | Where-Object { $_.Status -eq 'missing' })
-$conflicts = @($installResults | Where-Object { $_.Status -eq 'conflict' })
+$blockingInstallResults = @($installResults | Where-Object { $_.Status -in @('conflict', 'error') })
 
-if ($missingRequired.Count -gt 0 -or $conflicts.Count -gt 0) {
+if ($missingRequired.Count -gt 0 -or $blockingInstallResults.Count -gt 0) {
     exit 1
 }

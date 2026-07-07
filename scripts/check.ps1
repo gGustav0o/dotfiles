@@ -630,8 +630,13 @@ function Test-PowerShellProfileEntrypoint {
     $sourceFull = Resolve-DotfilesFullPath -Path $SourceProfile
     $targetFull = Resolve-DotfilesFullPath -Path $TargetProfile
     $statusOnMismatch = if ($Strict) { 'fail' } else { 'warn' }
+    $sourceState = Get-DotfilesPathState -Path $sourceFull
 
-    if (-not (Test-Path -LiteralPath $sourceFull)) {
+    if ($null -ne $sourceState.Error) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status 'fail' -Detail "Cannot inspect repository profile: $($sourceState.Error)"
+    }
+
+    if (-not $sourceState.Exists) {
         return New-CheckResult -Name 'Active PowerShell profile' -Status 'fail' -Detail "Repository profile is missing: $sourceFull"
     }
 
@@ -639,17 +644,29 @@ function Test-PowerShellProfileEntrypoint {
         return New-CheckResult -Name 'Active PowerShell profile' -Status 'pass' -Detail 'Active profile points directly at the repository profile.'
     }
 
-    if (-not (Test-Path -LiteralPath $targetFull)) {
+    $targetState = Get-DotfilesPathState -Path $targetFull
+
+    if ($null -ne $targetState.Error) {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Cannot inspect active profile: $($targetState.Error)"
+    }
+
+    if (-not $targetState.Exists) {
         return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Active profile is not installed: $targetFull"
     }
 
-    $targetItem = Get-Item -LiteralPath $targetFull -Force
+    $targetItem = $targetState.Item
 
     if ($targetItem.PSIsContainer) {
         return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Active profile path is a directory: $targetFull"
     }
 
-    $content = Get-Content -LiteralPath $targetFull -Raw
+    try {
+        $content = Get-Content -LiteralPath $targetFull -Raw -ErrorAction Stop
+    }
+    catch {
+        return New-CheckResult -Name 'Active PowerShell profile' -Status $statusOnMismatch -Detail "Cannot read active profile: $($_.Exception.Message)"
+    }
+
     $beginMarker = '# >>> dotfiles managed profile loader >>>'
     $endMarker = '# <<< dotfiles managed profile loader <<<'
     $managedRanges = @(Get-DotfilesManagedBlockRanges -Content $content -BeginMarker $beginMarker -EndMarker $endMarker)
@@ -695,17 +712,29 @@ function Test-WezTermEntrypoint {
         return New-CheckResult -Name 'Active WezTerm entrypoint' -Status 'pass' -Detail 'WEZTERM_CONFIG_FILE points directly at the repository config.'
     }
 
-    if (-not (Test-Path -LiteralPath $targetFull)) {
+    $targetState = Get-DotfilesPathState -Path $targetFull
+
+    if ($null -ne $targetState.Error) {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Cannot inspect active config entrypoint: $($targetState.Error)"
+    }
+
+    if (-not $targetState.Exists) {
         return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint is not installed: $targetFull"
     }
 
-    $targetItem = Get-Item -LiteralPath $targetFull -Force
+    $targetItem = $targetState.Item
 
     if ($targetItem.PSIsContainer) {
         return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint is a directory: $targetFull"
     }
 
-    $content = Get-Content -LiteralPath $targetFull -Raw
+    try {
+        $content = Get-Content -LiteralPath $targetFull -Raw -ErrorAction Stop
+    }
+    catch {
+        return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Cannot read active config entrypoint: $($_.Exception.Message)"
+    }
+
     $expectedConfig = Convert-DotfilesPathToLuaLiteralValue -Path $sourceFull
     $expectedDirectory = Convert-DotfilesPathToLuaLiteralValue -Path $sourceDirectoryFull
     $hasManagedMarker = $content.Contains('-- >>> dotfiles managed wezterm loader >>>')
@@ -737,6 +766,11 @@ function Test-InstallTarget {
     $sourceFull = Resolve-DotfilesFullPath -Path $Source
     $targetFull = Resolve-DotfilesFullPath -Path $Target
     $linkInfo = Get-DotfilesLinkInfo -Path $targetFull
+
+    if ($null -ne $linkInfo.Error) {
+        $status = if ($Strict) { 'fail' } else { 'warn' }
+        return New-CheckResult -Name $Name -Status $status -Detail "Cannot inspect target: $($linkInfo.Error)"
+    }
 
     if (-not $linkInfo.Exists) {
         $status = if ($Strict) { 'fail' } else { 'warn' }

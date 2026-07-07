@@ -250,21 +250,25 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
 | `linked` | Ссылка создана. |
 | `would-link` | Ссылка была бы создана в режиме `-WhatIf`. |
 | `exists` | Цель уже находится в нужном состоянии. |
-| `created` | Создан новый PowerShell profile loader file. |
+| `would-create` | Директория была бы создана в режиме `-WhatIf`. |
+| `created` | Создана директория, ссылка или loader file. |
 | `updated` | Loader block добавлен или обновлен. |
 | `skipped` | Операция пропущена явно, например через `-SkipPowerShellProfile`, или отменена через `ShouldProcess`. |
 | `conflict` | Цель существует и не указывает на этот репозиторий. |
+| `error` | Source, target, parent directory или backup path не удалось проверить или изменить. Подробность находится в `Detail`. |
 | `missing-source` | Ожидаемый source path в репозитории отсутствует. |
 | `invalid-source` | Source существует, но имеет неправильный тип: файл вместо директории или наоборот. |
 
 `conflict` - это защитное поведение. Перед `-Force` нужно проверить target path и убедиться, что backup-and-replace ожидаем.
+
+`error` используется для недоступных путей, ошибок чтения, ошибок создания директорий, backup/link/write failures и других случаев, где продолжать небезопасно. Такие ошибки возвращаются как structured result вместо non-terminating PowerShell errors из `Test-Path`/`Get-Item`.
 
 ### Exit Codes
 
 | Код | Значение |
 | --- | --- |
 | `0` | Блокирующих проблем нет. |
-| `1` | Отсутствует обязательная зависимость или обнаружен конфликт установки. |
+| `1` | Отсутствует обязательная зависимость, обнаружен конфликт установки или install operation вернула `error`. |
 
 Parser/runtime errors PowerShell могут дать другие non-zero exit codes.
 
@@ -470,6 +474,8 @@ Link creation:
 Если target уже указывает на source, функция возвращает `exists`.
 
 В режиме `-WhatIf`, если ссылка ещё не существует и была бы создана, функция возвращает `would-link`.
+
+Path inspection errors возвращаются как `error` result с диагностикой в `Detail`.
 
 Если target существует, но не указывает на source:
 
