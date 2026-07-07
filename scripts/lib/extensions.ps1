@@ -389,11 +389,206 @@ function Get-DotfilesExtensionDependencyResults {
     }
 }
 
+function Get-DotfilesOutputTail {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [string] $Text,
+
+        [Parameter()]
+        [ValidateRange(1, 200)]
+        [int] $LineLimit = 40
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return @()
+    }
+
+    $lines = @($Text -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+
+    if ($lines.Count -le $LineLimit) {
+        return $lines
+    }
+
+    return @($lines | Select-Object -Last $LineLimit)
+}
+
+function New-DotfilesExternalCommandResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $ExitCode,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $StdOut = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $StdErr = '',
+
+        [Parameter()]
+        [ValidateRange(1, 200)]
+        [int] $TailLineLimit = 40
+    )
+
+    return [pscustomobject]@{
+        ExitCode   = $ExitCode
+        StdOutTail = @(Get-DotfilesOutputTail -Text $StdOut -LineLimit $TailLineLimit)
+        StdErrTail = @(Get-DotfilesOutputTail -Text $StdErr -LineLimit $TailLineLimit)
+    }
+}
+
+function Invoke-DotfilesExternalCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $FilePath,
+
+        [Parameter()]
+        [string[]] $ArgumentList = @(),
+
+        [Parameter()]
+        [ValidateSet('Inherit', 'Capture')]
+        [string] $OutputMode = 'Inherit',
+
+        [Parameter()]
+        [ValidateRange(1, 200)]
+        [int] $TailLineLimit = 40
+    )
+
+    if ($OutputMode -eq 'Inherit') {
+        & $FilePath @ArgumentList
+
+        return [pscustomobject]@{
+            ExitCode   = $LASTEXITCODE
+            StdOutTail = @()
+            StdErrTail = @()
+        }
+    }
+
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $FilePath
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.CreateNoWindow = $true
+
+    foreach ($argument in $ArgumentList) {
+        [void] $startInfo.ArgumentList.Add($argument)
+    }
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+
+    try {
+        [void] $process.Start()
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $stdout = $stdoutTask.GetAwaiter().GetResult()
+        $stderr = $stderrTask.GetAwaiter().GetResult()
+
+        return New-DotfilesExternalCommandResult `
+            -ExitCode $process.ExitCode `
+            -StdOut $stdout `
+            -StdErr $stderr `
+            -TailLineLimit $TailLineLimit
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Format-DotfilesExternalCommandFailureDetail {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $CommandName,
+
+        [Parameter(Mandatory = $true)]
+        [int] $ExitCode,
+
+        [Parameter()]
+        [object[]] $StdOutTail = @(),
+
+        [Parameter()]
+        [object[]] $StdErrTail = @()
+    )
+
+    $detail = "$CommandName exited with code $ExitCode."
+    $tail = @($StdErrTail + $StdOutTail | Where-Object { -not [string]::IsNullOrWhiteSpace([string] $_) } | Select-Object -First 6)
+
+    if ($tail.Count -gt 0) {
+        $detail = "$detail $($tail -join ' | ')"
+    }
+
+    return $detail
+}
+
+function Get-DotfilesPowerShellOutputTail {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [object[]] $Output = @(),
+
+        [Parameter()]
+        [ValidateRange(1, 200)]
+        [int] $LineLimit = 40
+    )
+
+    $text = @(
+        foreach ($item in @($Output)) {
+            if ($null -eq $item) {
+                continue
+            }
+
+            if ($item -is [System.Management.Automation.ErrorRecord]) {
+                $item.Exception.Message
+                continue
+            }
+
+            [string] $item
+        }
+    ) -join [Environment]::NewLine
+
+    return @(Get-DotfilesOutputTail -Text $text -LineLimit $LineLimit)
+}
+
+function Format-DotfilesPowerShellCommandFailureDetail {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.ErrorRecord] $ErrorRecord,
+
+        [Parameter()]
+        [object[]] $Output = @()
+    )
+
+    $detail = $ErrorRecord.Exception.Message
+    $tail = @(
+        Get-DotfilesPowerShellOutputTail -Output $Output |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string] $_) } |
+            Select-Object -First 6
+    )
+
+    if ($tail.Count -gt 0) {
+        $detail = "$detail $($tail -join ' | ')"
+    }
+
+    return $detail
+}
+
 function Invoke-DotfilesWingetInstall {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Mandatory = $true)]
-        [object] $Extension
+        [object] $Extension,
+
+        [Parameter()]
+        [ValidateSet('Inherit', 'Capture')]
+        [string] $CommandOutputMode = 'Inherit'
     )
 
     $winget = Get-Command winget -ErrorAction SilentlyContinue
@@ -410,10 +605,26 @@ function Invoke-DotfilesWingetInstall {
     }
 
     if ($PSCmdlet.ShouldProcess($packageId, "Install winget package for $($Extension.id)")) {
-        & $winget.Source install --id $packageId --exact --accept-package-agreements --accept-source-agreements
+        $commandResult = Invoke-DotfilesExternalCommand `
+            -FilePath $winget.Source `
+            -ArgumentList @(
+                'install',
+                '--id', $packageId,
+                '--exact',
+                '--accept-package-agreements',
+                '--accept-source-agreements',
+                '--disable-interactivity'
+            ) `
+            -OutputMode $CommandOutputMode
 
-        if ($LASTEXITCODE -ne 0) {
-            return New-DotfilesExtensionResult -Extension $Extension -Status 'error' -Detail "winget exited with code $LASTEXITCODE."
+        if ($commandResult.ExitCode -ne 0) {
+            $detail = Format-DotfilesExternalCommandFailureDetail `
+                -CommandName 'winget' `
+                -ExitCode $commandResult.ExitCode `
+                -StdOutTail $commandResult.StdOutTail `
+                -StdErrTail $commandResult.StdErrTail
+
+            return New-DotfilesExtensionResult -Extension $Extension -Status 'error' -Detail $detail
         }
 
         return New-DotfilesExtensionResult -Extension $Extension -Status 'installed' -Detail "Installed winget package $packageId."
@@ -426,7 +637,11 @@ function Invoke-DotfilesPowerShellModuleInstall {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Mandatory = $true)]
-        [object] $Extension
+        [object] $Extension,
+
+        [Parameter()]
+        [ValidateSet('Inherit', 'Capture')]
+        [string] $CommandOutputMode = 'Inherit'
     )
 
     $install = Get-DotfilesObjectPropertyValue -Object $Extension -Name 'install'
@@ -437,12 +652,29 @@ function Invoke-DotfilesPowerShellModuleInstall {
     }
 
     if ($PSCmdlet.ShouldProcess($moduleName, "Install PowerShell module for $($Extension.id)")) {
+        $capturedOutput = @()
+
         try {
-            Install-Module -Name $moduleName -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+            if ($CommandOutputMode -eq 'Capture') {
+                $capturedOutput = @(
+                    Install-Module -Name $moduleName -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop *>&1
+                )
+            }
+            else {
+                Install-Module -Name $moduleName -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+            }
+
             return New-DotfilesExtensionResult -Extension $Extension -Status 'installed' -Detail "Installed PowerShell module $moduleName."
         }
         catch {
-            return New-DotfilesExtensionResult -Extension $Extension -Status 'error' -Detail $_.Exception.Message
+            $detail = if ($CommandOutputMode -eq 'Capture') {
+                Format-DotfilesPowerShellCommandFailureDetail -ErrorRecord $_ -Output $capturedOutput
+            }
+            else {
+                $_.Exception.Message
+            }
+
+            return New-DotfilesExtensionResult -Extension $Extension -Status 'error' -Detail $detail
         }
     }
 
@@ -456,7 +688,11 @@ function Install-DotfilesExtension {
         [object] $Catalog,
 
         [Parameter(Mandatory = $true)]
-        [object] $Extension
+        [object] $Extension,
+
+        [Parameter()]
+        [ValidateSet('Inherit', 'Capture')]
+        [string] $CommandOutputMode = 'Inherit'
     )
 
     $detection = Get-DotfilesExtensionDetection -Catalog $Catalog -Extension $Extension
@@ -474,11 +710,11 @@ function Install-DotfilesExtension {
 
     switch ($installMethod) {
         'winget' {
-            return Invoke-DotfilesWingetInstall -Extension $Extension -WhatIf:$WhatIfPreference
+            return Invoke-DotfilesWingetInstall -Extension $Extension -CommandOutputMode $CommandOutputMode -WhatIf:$WhatIfPreference
         }
 
         'powershell-module' {
-            return Invoke-DotfilesPowerShellModuleInstall -Extension $Extension -WhatIf:$WhatIfPreference
+            return Invoke-DotfilesPowerShellModuleInstall -Extension $Extension -CommandOutputMode $CommandOutputMode -WhatIf:$WhatIfPreference
         }
 
         default {

@@ -76,6 +76,8 @@ if ($resolvedOutputMode -eq 'Tui' -and -not (Test-DotfilesTuiSupported)) {
     $resolvedOutputMode = 'Plain'
 }
 
+$commandOutputMode = if ($resolvedOutputMode -eq 'Tui') { 'Capture' } else { 'Inherit' }
+
 if ($resolvedOutputMode -eq 'Tui') {
     $frameAsset = Join-Path $repoRoot 'ascii-arts\Dread-Sigil-frames.txt'
     $frameSet = Read-DotfilesTuiFrameSet -Path $frameAsset
@@ -92,17 +94,97 @@ else {
         -Detail "Selected: $($selection.SelectedIds.Count); disabled: $($selection.DisabledIds.Count); WhatIf: $WhatIfPreference"
 }
 
+function Resolve-DotfilesBootstrapTuiOperationResult {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [object[]] $Output = @(),
+
+        [Parameter(Mandatory = $true)]
+        [object] $Extension
+    )
+
+    $result = @(
+        $Output |
+            Where-Object {
+                $null -ne $_.PSObject.Properties['Id'] -and
+                $null -ne $_.PSObject.Properties['Status']
+            } |
+            Select-Object -Last 1
+    )
+
+    if ($result.Count -gt 0) {
+        return $result[0]
+    }
+
+    $operationError = @(
+        $Output |
+            Where-Object { $null -ne $_.PSObject.Properties['DotfilesOperationError'] } |
+            Select-Object -Last 1
+    )
+    $detail = if ($operationError.Count -gt 0) {
+        [string] $operationError[0].Message
+    }
+    else {
+        'TUI background operation did not return a bootstrap result.'
+    }
+
+    return New-DotfilesExtensionResult -Extension $Extension -Status 'error' -Detail $detail
+}
+
+$installOperation = {
+    param(
+        [string] $ExtensionsLibrary,
+        [string] $RepositoryRoot,
+        [string] $ExtensionId,
+        [string] $CommandOutputMode,
+        [bool] $WhatIfEnabled
+    )
+
+    try {
+        Set-StrictMode -Version Latest
+        . $ExtensionsLibrary
+
+        $operationCatalog = Get-DotfilesExtensionCatalog -RepositoryRoot $RepositoryRoot
+        $operationExtension = Get-DotfilesExtensionById -Catalog $operationCatalog -Id $ExtensionId
+
+        Install-DotfilesExtension `
+            -Catalog $operationCatalog `
+            -Extension $operationExtension `
+            -CommandOutputMode $CommandOutputMode `
+            -WhatIf:$WhatIfEnabled
+    }
+    catch {
+        [pscustomobject]@{
+            DotfilesOperationError = $true
+            Message                = $_.Exception.Message
+        }
+    }
+}
+
 foreach ($id in $selection.SelectedIds) {
     $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
 
     if ($resolvedOutputMode -eq 'Tui') {
-        Start-DotfilesTuiStep -State $tuiState -Extension $extension -Action 'checking'
+        $operationOutput = Invoke-DotfilesTuiStepOperation `
+            -State $tuiState `
+            -Extension $extension `
+            -Action 'checking' `
+            -Operation $installOperation `
+            -ArgumentList @($extensionsLibrary, $repoRoot, $extension.id, $commandOutputMode, [bool] $WhatIfPreference)
+
+        $result = Resolve-DotfilesBootstrapTuiOperationResult -Output $operationOutput -Extension $extension
     }
     else {
         Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+
+        $result = Install-DotfilesExtension `
+            -Catalog $catalog `
+            -Extension $extension `
+            -CommandOutputMode $commandOutputMode `
+            -WhatIf:$WhatIfPreference
     }
 
-    $result = Install-DotfilesExtension -Catalog $catalog -Extension $extension -WhatIf:$WhatIfPreference
     $results.Add($result)
 
     if ($resolvedOutputMode -eq 'Tui') {

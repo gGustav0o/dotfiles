@@ -132,16 +132,45 @@ if (-not $useTui) {
 
 $frameSet = Read-DotfilesTuiFrameSet -Path $frameAsset
 $state = New-DotfilesTuiState -FrameSet $frameSet -Title 'Bootstrap TUI preview' -Total $events.Count
+$previewOperation = {
+    param(
+        [object] $Event,
+        [int] $DelayMs
+    )
+
+    if ($DelayMs -gt 0) {
+        Start-Sleep -Milliseconds $DelayMs
+    }
+
+    [pscustomobject]@{
+        Id     = $Event.Extension.id
+        Name   = $Event.Extension.name
+        Kind   = 'preview'
+        Role   = 'optional'
+        Status = $Event.Status
+        Source = $null
+        Detail = $Event.Detail
+    }
+}
 
 try {
     foreach ($event in $events) {
-        Start-DotfilesTuiStep -State $state -Extension $event.Extension -Action 'checking'
+        $operationOutput = Invoke-DotfilesTuiStepOperation `
+            -State $state `
+            -Extension $event.Extension `
+            -Action 'checking' `
+            -Operation $previewOperation `
+            -ArgumentList @($event, $DelayMs)
 
-        if ($DelayMs -gt 0) {
-            Start-Sleep -Milliseconds $DelayMs
-        }
+        $result = @(
+            $operationOutput |
+                Where-Object {
+                    $null -ne $_.PSObject.Properties['Id'] -and
+                    $null -ne $_.PSObject.Properties['Status']
+                } |
+                Select-Object -Last 1
+        )[0]
 
-        $result = New-DotfilesPreviewResult -Extension $event.Extension -Status $event.Status -Detail $event.Detail
         Complete-DotfilesTuiStep -State $state -Result $result
 
         if ($DelayMs -gt 0) {

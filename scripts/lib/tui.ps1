@@ -191,19 +191,50 @@ function New-DotfilesTuiState {
         [int] $LogLimit = 14
     )
 
+    $consoleSize = Get-DotfilesTuiConsoleSize
+    $frameHeight = 0
+
+    foreach ($name in @($FrameSet.Names)) {
+        $frameHeight = [Math]::Max($frameHeight, @($FrameSet.Frames[$name]).Count)
+    }
+
+    $renderHeight = [Math]::Min($consoleSize.Height - 2, [Math]::Max([Math]::Max(18, $frameHeight + 5), $LogLimit + 10))
+    $rightWidth = [Math]::Max(40, $consoleSize.Width - $LeftWidth - 5)
+
     return [pscustomobject]@{
         FrameSet     = $FrameSet
         Title        = $Title
         Total        = $Total
         Index        = 0
         LeftWidth    = $LeftWidth
+        RightWidth   = $rightWidth
+        RenderHeight = $renderHeight
         LogLimit     = $LogLimit
+        LoopFrames   = @('loop-2', 'loop-3', 'loop-4', 'loop-5', 'loop-6')
+        LoopIndex    = 0
+        HasRendered  = $false
         CurrentId    = ''
         CurrentName  = ''
         CurrentState = 'idle'
         Lines        = New-Object System.Collections.Generic.List[string]
         Results      = New-Object System.Collections.Generic.List[object]
     }
+}
+
+function Get-DotfilesTuiNextLoopFrameName {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State
+    )
+
+    if ($State.LoopFrames.Count -eq 0) {
+        return 'loop-2'
+    }
+
+    $frameName = $State.LoopFrames[$State.LoopIndex % $State.LoopFrames.Count]
+    $State.LoopIndex++
+    return $frameName
 }
 
 function Add-DotfilesTuiLogLine {
@@ -253,10 +284,9 @@ function Render-DotfilesTui {
     )
 
     $frame = @(Get-DotfilesTuiFrame -FrameSet $State.FrameSet -Name $FrameName)
-    $consoleSize = Get-DotfilesTuiConsoleSize
     $leftWidth = $State.LeftWidth
-    $rightWidth = [Math]::Max(40, $consoleSize.Width - $leftWidth - 5)
-    $height = [Math]::Min($consoleSize.Height - 2, [Math]::Max(18, $frame.Count + 5))
+    $rightWidth = $State.RightWidth
+    $height = $State.RenderHeight
     $frameTop = [Math]::Max(0, [Math]::Floor(($height - $frame.Count) / 2))
     $escape = [char] 27
 
@@ -271,29 +301,40 @@ function Render-DotfilesTui {
     $rightLines.Add($State.Title)
     $rightLines.Add(('Step: {0} / {1}' -f $State.Index, $State.Total))
 
-    if (-not [string]::IsNullOrWhiteSpace($State.CurrentId)) {
-        $rightLines.Add("Current: $($State.CurrentId)")
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($State.CurrentName) -and $State.CurrentName -ne $State.CurrentId) {
-        $rightLines.Add("Name: $($State.CurrentName)")
-    }
-
+    $rightLines.Add("Current: $($State.CurrentId)")
+    $rightLines.Add("Name: $($State.CurrentName)")
     $rightLines.Add("State: $($State.CurrentState)")
     $rightLines.Add('')
     $rightLines.Add('Log')
 
-    foreach ($line in @($State.Lines.ToArray())) {
-        $rightLines.Add("> $line")
+    $logLines = @($State.Lines.ToArray())
+
+    for ($logIndex = 0; $logIndex -lt $State.LogLimit; $logIndex++) {
+        if ($logIndex -lt $logLines.Count) {
+            $rightLines.Add("> $($logLines[$logIndex])")
+        }
+        else {
+            $rightLines.Add('')
+        }
     }
+
+    $rightLines.Add('')
+    $rightLines.Add('Summary')
 
     if ($summary.Count -gt 0) {
-        $rightLines.Add('')
-        $rightLines.Add('Summary')
         $rightLines.Add(($summary -join ', '))
     }
+    else {
+        $rightLines.Add('')
+    }
 
-    Write-Host -NoNewline ('{0}[2J{0}[H' -f $escape)
+    if ($State.HasRendered) {
+        Write-Host -NoNewline ('{0}[H' -f $escape)
+    }
+    else {
+        Write-Host -NoNewline ('{0}[2J{0}[H' -f $escape)
+        $State.HasRendered = $true
+    }
 
     for ($row = 0; $row -lt $height; $row++) {
         $frameIndex = $row - $frameTop
@@ -304,6 +345,50 @@ function Render-DotfilesTui {
         $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
 
         Write-Host "$left │ $right"
+    }
+}
+
+function Invoke-DotfilesTuiStepOperation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Extension,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock] $Operation,
+
+        [Parameter()]
+        [object[]] $ArgumentList = @(),
+
+        [Parameter()]
+        [string] $Action = 'checking',
+
+        [Parameter()]
+        [ValidateRange(25, 2000)]
+        [int] $TickMs = 120
+    )
+
+    Start-DotfilesTuiStep -State $State -Extension $Extension -Action $Action
+
+    if ($null -eq (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue)) {
+        return @(& $Operation @ArgumentList)
+    }
+
+    $job = Start-ThreadJob -ScriptBlock $Operation -ArgumentList $ArgumentList
+
+    try {
+        while ($job.State -eq 'NotStarted' -or $job.State -eq 'Running') {
+            Render-DotfilesTui -State $State -FrameName (Get-DotfilesTuiNextLoopFrameName -State $State)
+            Start-Sleep -Milliseconds $TickMs
+        }
+
+        return @(Receive-Job -Job $job -ErrorAction Stop)
+    }
+    finally {
+        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -127,10 +127,12 @@ function Write-DotfilesProgressSummary {
         [string] $Title = 'Summary'
     )
 
-    $groups = $Results |
-        Group-Object -Property Status |
-        Sort-Object Name |
-        ForEach-Object { "$($_.Name): $($_.Count)" }
+    $groups = @(
+        $Results |
+            Group-Object -Property Status |
+            Sort-Object Name |
+            ForEach-Object { "$($_.Name): $($_.Count)" }
+    )
 
     Write-Host ''
     Write-Host $Title
