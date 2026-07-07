@@ -248,7 +248,7 @@ finally {
 
 Write-Host ''
 Write-Host "Bootstrap results ($($selection.Profile))"
-$results | Format-Table -AutoSize Id, Name, Kind, Role, Status, Detail
+Write-DotfilesResultTable -Results @($results.ToArray()) -Columns Id, Name, Kind, Role, Status, Detail
 
 $blocking = @($results | Where-Object { $_.Status -eq 'error' })
 
