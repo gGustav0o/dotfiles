@@ -1,4 +1,39 @@
-# ----- Session guards -----
+# ----- Session guards and diagnostics -----
+function Test-DotfilesDebugEnabled {
+    return $env:DOTFILES_DEBUG -eq '1'
+}
+
+function Write-DotfilesDebug {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Component,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Message
+    )
+
+    if (Test-DotfilesDebugEnabled) {
+        Write-Warning "dotfiles[$Component]: $Message"
+    }
+}
+
+function Invoke-DotfilesOptional {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Component,
+
+        [Parameter(Mandatory = $true)]
+        [scriptblock] $Script
+    )
+
+    try {
+        & $Script
+    }
+    catch {
+        Write-DotfilesDebug -Component $Component -Message $_.Exception.Message
+    }
+}
+
 function Test-DotfilesInteractiveSession {
     if (-not [Environment]::UserInteractive) {
         return $false
@@ -10,6 +45,7 @@ function Test-DotfilesInteractiveSession {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'session' -Message $_.Exception.Message
         return $false
     }
 

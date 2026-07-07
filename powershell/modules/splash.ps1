@@ -22,6 +22,7 @@ function Test-DotfilesSplashEnabled {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'splash' -Message $_.Exception.Message
         return $false
     }
 
@@ -36,6 +37,7 @@ function Get-DotfilesSplashCanvasSize {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'splash' -Message $_.Exception.Message
         return $null
     }
 }
@@ -283,4 +285,6 @@ function Show-DotfilesSplash {
     }
 }
 
-Show-DotfilesSplash
+Invoke-DotfilesOptional -Component 'splash' -Script {
+    Show-DotfilesSplash
+}

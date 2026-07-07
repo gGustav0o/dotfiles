@@ -19,6 +19,7 @@ function Send-DragonPetWezTermVar {
         [Console]::Out.Write($esc + "]1337;SetUserVar=" + $Name + "=" + $encoded + $bel)
     }
     catch {
+        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 }
 
@@ -58,6 +59,7 @@ function Test-DragonPetGitRepo {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 
     return $false
@@ -95,6 +97,7 @@ function Get-DragonPetContext {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 
     return 'default'
@@ -205,6 +208,7 @@ function Invoke-DragonPetPromptHook {
         }
     }
     catch {
+        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 }
 
@@ -221,6 +225,7 @@ function global:prompt {
         Invoke-DragonPetPromptHook -LastSuccess $dragonPetLastSuccess -LastExitCode $dragonPetLastExitCode
     }
     catch {
+        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 
     if ($null -ne $script:DragonPetOriginalPrompt) {

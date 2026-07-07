@@ -150,6 +150,19 @@ $env:DOTFILES_NO_SPLASH = '1'
 pwsh -NoLogo -NoProfile -Command '$env:DOTFILES_NO_SPLASH = "1"; . $PROFILE'
 ```
 
+Runtime profile остается тихим по умолчанию: optional modules вроде PSReadLine, Terminal-Icons, Oh My Posh, splash и WezTerm shell events не должны ломать запуск shell. Для диагностики suppressed startup errors включи debug mode:
+
+```powershell
+$env:DOTFILES_DEBUG = '1'
+. $PROFILE
+```
+
+Debug output пишется через warning stream в формате `dotfiles[component]: message`. Отключить режим:
+
+```powershell
+Remove-Item Env:DOTFILES_DEBUG
+```
+
 ### Параметры
 
 #### `-WhatIf`
