@@ -566,6 +566,15 @@ pwsh -NoLogo -NoProfile -File scripts\preview-tui.ps1 -DelayMs 120
 
 `preview-tui.ps1` проигрывает deterministic fake-события через тот же renderer, который использует bootstrap. Он не читает manifest, не запускает `winget` и не изменяет систему. Если терминал не подходит для TUI, он печатает plain fallback с теми же fake-событиями.
 
+Для ручного ambient-режима есть ritual renderer:
+
+```powershell
+ritual
+pwsh -NoLogo -NoProfile -File scripts\ritual.ps1
+```
+
+Он крутит Dread Sigil loop до отмены через `Ctrl+C`. В WezTerm сочетание `Ctrl+Alt+G` запускает `ritual`, а повторное нажатие отправляет `Ctrl+C` в активный pane. Состояние синхронизируется через WezTerm user var `dotfiles_ritual_active`, поэтому renderer остается PowerShell foreground-процессом, а WezTerm отвечает только за toggle.
+
 ### TUI Asset Contract
 
 ASCII/TUI assets хранятся как data files в `ascii-arts`. Анимированные frame assets используют секции:

@@ -356,6 +356,105 @@ function Render-DotfilesTui {
     }
 }
 
+function New-DotfilesTuiAmbientState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $FrameSet,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Title,
+
+        [Parameter()]
+        [int] $LeftWidth = 42,
+
+        [Parameter()]
+        [int] $RightLineLimit = 18
+    )
+
+    $consoleSize = Get-DotfilesTuiConsoleSize
+    $frameHeight = 0
+
+    foreach ($name in @($FrameSet.Names)) {
+        $frameHeight = [Math]::Max($frameHeight, @($FrameSet.Frames[$name]).Count)
+    }
+
+    $renderHeight = [Math]::Min($consoleSize.Height - 2, [Math]::Max([Math]::Max(18, $frameHeight + 5), $RightLineLimit + 4))
+    $rightWidth = [Math]::Max(40, $consoleSize.Width - $LeftWidth - 5)
+
+    return [pscustomobject]@{
+        FrameSet       = $FrameSet
+        Title          = $Title
+        LeftWidth      = $LeftWidth
+        RightWidth     = $rightWidth
+        RenderHeight   = $renderHeight
+        RightLineLimit = $RightLineLimit
+        LoopFrames     = @(
+            'loop-1', 'loop-13', 'loop-2', 'loop-3', 'loop-14', 'loop-4',
+            'loop-5', 'loop-15', 'loop-6', 'loop-16', 'loop-7', 'loop-17',
+            'loop-8', 'loop-18', 'loop-9', 'loop-10', 'loop-19', 'loop-11',
+            'loop-20', 'loop-12', 'loop-20', 'loop-11', 'loop-19', 'loop-10',
+            'loop-9', 'loop-18', 'loop-8', 'loop-17', 'loop-7', 'loop-16',
+            'loop-6', 'loop-15', 'loop-5', 'loop-4', 'loop-14', 'loop-3',
+            'loop-2', 'loop-13'
+        )
+        LoopIndex      = 0
+        HasRendered    = $false
+    }
+}
+
+function Render-DotfilesTuiAmbient {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State,
+
+        [Parameter()]
+        [string[]] $RightLines = @(),
+
+        [Parameter()]
+        [string] $FrameName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($FrameName)) {
+        $FrameName = Get-DotfilesTuiNextLoopFrameName -State $State
+    }
+
+    $frame = @(Get-DotfilesTuiFrame -FrameSet $State.FrameSet -Name $FrameName)
+    $leftWidth = $State.LeftWidth
+    $rightWidth = $State.RightWidth
+    $height = $State.RenderHeight
+    $frameTop = [Math]::Max(0, [Math]::Floor(($height - $frame.Count) / 2))
+    $escape = [char] 27
+    $rightPanel = New-Object System.Collections.Generic.List[string]
+
+    $rightPanel.Add($State.Title)
+    $rightPanel.Add('')
+
+    foreach ($line in @($RightLines | Select-Object -First $State.RightLineLimit)) {
+        $rightPanel.Add($line)
+    }
+
+    if ($State.HasRendered) {
+        Write-Host -NoNewline ('{0}[H' -f $escape)
+    }
+    else {
+        Write-Host -NoNewline ('{0}[2J{0}[H' -f $escape)
+        $State.HasRendered = $true
+    }
+
+    for ($row = 0; $row -lt $height; $row++) {
+        $frameIndex = $row - $frameTop
+        $leftText = if ($frameIndex -ge 0 -and $frameIndex -lt $frame.Count) { $frame[$frameIndex] } else { '' }
+        $rightText = if ($row -lt $rightPanel.Count) { $rightPanel[$row] } else { '' }
+
+        $left = Format-DotfilesTuiLine -Text $leftText -Width $leftWidth
+        $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
+
+        Write-Host "$left │ $right"
+    }
+}
+
 function Invoke-DotfilesTuiStepOperation {
     [CmdletBinding()]
     param(

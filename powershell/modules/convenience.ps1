@@ -51,3 +51,21 @@ function edit-profile {
 function edit-wezterm {
     Invoke-DotfilesEditor -Path $global:DotfilesPaths.WezTermConfig
 }
+
+function ritual {
+    param(
+        [Parameter()]
+        [ValidateRange(25, 2000)]
+        [int] $TickMs = 130,
+
+        [Parameter()]
+        [switch] $Force,
+
+        [Parameter()]
+        [ValidateRange(0, 100000)]
+        [int] $FrameLimit = 0
+    )
+
+    $ritualScript = Join-Path $global:DotfilesPaths.Scripts 'ritual.ps1'
+    & $ritualScript -TickMs $TickMs -Force:$Force -FrameLimit $FrameLimit
+}
