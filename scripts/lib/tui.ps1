@@ -89,6 +89,196 @@ function Format-DotfilesTuiLine {
     return $line
 }
 
+function New-DotfilesTuiTextStyle {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string] $Foreground,
+
+        [Parameter()]
+        [string] $Background,
+
+        [Parameter()]
+        [switch] $Bold,
+
+        [Parameter()]
+        [switch] $Dim
+    )
+
+    return [pscustomobject]@{
+        Foreground = $Foreground
+        Background = $Background
+        Bold       = [bool] $Bold
+        Dim        = [bool] $Dim
+    }
+}
+
+function Get-DotfilesTuiObjectProperty {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [object] $Object,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name
+    )
+
+    if ($null -eq $Object) {
+        return $null
+    }
+
+    $property = $Object.PSObject.Properties[$Name]
+
+    if ($null -eq $property) {
+        return $null
+    }
+
+    return $property.Value
+}
+
+function Convert-DotfilesTuiHexColorToAnsi {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^#[0-9A-Fa-f]{6}$')]
+        [string] $Color,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Foreground', 'Background')]
+        [string] $Target
+    )
+
+    $prefix = if ($Target -eq 'Foreground') { '38' } else { '48' }
+    $red = [Convert]::ToInt32($Color.Substring(1, 2), 16)
+    $green = [Convert]::ToInt32($Color.Substring(3, 2), 16)
+    $blue = [Convert]::ToInt32($Color.Substring(5, 2), 16)
+
+    return "$prefix;2;$red;$green;$blue"
+}
+
+function Convert-DotfilesTuiStyleToAnsi {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [object] $Style
+    )
+
+    if ($null -eq $Style) {
+        return ''
+    }
+
+    $codes = New-Object System.Collections.Generic.List[string]
+    $foreground = Get-DotfilesTuiObjectProperty -Object $Style -Name 'Foreground'
+    $background = Get-DotfilesTuiObjectProperty -Object $Style -Name 'Background'
+    $bold = Get-DotfilesTuiObjectProperty -Object $Style -Name 'Bold'
+    $dim = Get-DotfilesTuiObjectProperty -Object $Style -Name 'Dim'
+
+    if ($bold) {
+        $codes.Add('1')
+    }
+
+    if ($dim) {
+        $codes.Add('2')
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($foreground)) {
+        $codes.Add((Convert-DotfilesTuiHexColorToAnsi -Color $foreground -Target 'Foreground'))
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($background)) {
+        $codes.Add((Convert-DotfilesTuiHexColorToAnsi -Color $background -Target 'Background'))
+    }
+
+    if ($codes.Count -eq 0) {
+        return ''
+    }
+
+    $escape = [char] 27
+    return "$escape[$($codes -join ';')m"
+}
+
+function Format-DotfilesTuiStyledText {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Text = '',
+
+        [Parameter()]
+        [AllowNull()]
+        [object] $Style
+    )
+
+    $ansi = Convert-DotfilesTuiStyleToAnsi -Style $Style
+
+    if ([string]::IsNullOrEmpty($ansi)) {
+        return $Text
+    }
+
+    $escape = [char] 27
+    return "$ansi$Text$escape[0m"
+}
+
+function Get-DotfilesTuiFrameStyle {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State
+    )
+
+    $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
+
+    if ($null -eq $theme) {
+        return $null
+    }
+
+    $framePulseValue = Get-DotfilesTuiObjectProperty -Object $theme -Name 'FramePulse'
+    $framePulse = if ($null -eq $framePulseValue) { @() } else { @($framePulseValue) }
+
+    if ($framePulse.Count -gt 0) {
+        $index = [Math]::Max(0, ($State.LoopIndex - 1) % $framePulse.Count)
+        return New-DotfilesTuiTextStyle -Foreground $framePulse[$index]
+    }
+
+    return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Frame'
+}
+
+function Get-DotfilesTuiAmbientRightStyle {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Line = '',
+
+        [Parameter(Mandatory = $true)]
+        [int] $Row
+    )
+
+    $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
+
+    if ($null -eq $theme) {
+        return $null
+    }
+
+    $resolver = Get-DotfilesTuiObjectProperty -Object $theme -Name 'GetRightStyle'
+
+    if ($null -ne $resolver) {
+        $resolvedStyle = & $resolver $Line $Row $State $theme
+        return $resolvedStyle
+    }
+
+    if ($Row -eq 0) {
+        return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Title'
+    }
+
+    return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Right'
+}
+
 function Get-DotfilesTuiConsoleSize {
     [CmdletBinding()]
     param()
@@ -369,7 +559,11 @@ function New-DotfilesTuiAmbientState {
         [int] $LeftWidth = 42,
 
         [Parameter()]
-        [int] $RightLineLimit = 18
+        [int] $RightLineLimit = 18,
+
+        [Parameter()]
+        [AllowNull()]
+        [object] $Theme
     )
 
     $consoleSize = Get-DotfilesTuiConsoleSize
@@ -400,6 +594,7 @@ function New-DotfilesTuiAmbientState {
         )
         LoopIndex      = 0
         HasRendered    = $false
+        Theme          = $Theme
     }
 }
 
@@ -450,8 +645,16 @@ function Render-DotfilesTuiAmbient {
 
         $left = Format-DotfilesTuiLine -Text $leftText -Width $leftWidth
         $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
+        $frameStyle = Get-DotfilesTuiFrameStyle -State $State
+        $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
+        $dividerStyle = Get-DotfilesTuiObjectProperty -Object $theme -Name 'Divider'
+        $rightStyle = Get-DotfilesTuiAmbientRightStyle -State $State -Line $rightText -Row $row
 
-        Write-Host "$left │ $right"
+        $left = Format-DotfilesTuiStyledText -Text $left -Style $frameStyle
+        $divider = Format-DotfilesTuiStyledText -Text '│' -Style $dividerStyle
+        $right = Format-DotfilesTuiStyledText -Text $right -Style $rightStyle
+
+        Write-Host "$left $divider $right"
     }
 }
 
