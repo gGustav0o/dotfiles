@@ -103,30 +103,287 @@ function Test-PowerShellSyntax {
     return $failedFiles
 }
 
-function Get-ProfileModuleReferences {
+function Resolve-ProfilePathString {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Path,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ProfileRoot
+    )
+
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return Resolve-DotfilesFullPath -Path $Path
+    }
+
+    return Resolve-DotfilesFullPath -Path (Join-Path $ProfileRoot $Path)
+}
+
+function Resolve-ProfileValueAst {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.Language.Ast] $Ast,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable] $KnownVariables
+    )
+
+    if ($Ast -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+        return [pscustomobject]@{
+            Supported = $true
+            Value     = $Ast.Value
+            Detail    = $null
+        }
+    }
+
+    if ($Ast -is [System.Management.Automation.Language.VariableExpressionAst]) {
+        $name = $Ast.VariablePath.UserPath
+
+        if ($KnownVariables.ContainsKey($name)) {
+            return [pscustomobject]@{
+                Supported = $true
+                Value     = $KnownVariables[$name]
+                Detail    = $null
+            }
+        }
+
+        return [pscustomobject]@{
+            Supported = $false
+            Value     = $null
+            Detail    = "Unsupported variable '$($Ast.Extent.Text)'."
+        }
+    }
+
+    return [pscustomobject]@{
+        Supported = $false
+        Value     = $null
+        Detail    = "Unsupported expression '$($Ast.Extent.Text)'."
+    }
+}
+
+function Get-CommandArgumentAst {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.Language.CommandAst] $CommandAst,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name
+    )
+
+    for ($index = 1; $index -lt $CommandAst.CommandElements.Count; $index++) {
+        $element = $CommandAst.CommandElements[$index]
+
+        if ($element -isnot [System.Management.Automation.Language.CommandParameterAst]) {
+            continue
+        }
+
+        if (-not [string]::Equals($element.ParameterName, $Name, [System.StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+
+        $nextIndex = $index + 1
+
+        if ($nextIndex -lt $CommandAst.CommandElements.Count) {
+            return $CommandAst.CommandElements[$nextIndex]
+        }
+
+        return $null
+    }
+
+    return $null
+}
+
+function Resolve-ProfileJoinPathCommandAst {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.Language.CommandAst] $CommandAst,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable] $KnownVariables
+    )
+
+    $pathParts = @()
+    $namedPath = Get-CommandArgumentAst -CommandAst $CommandAst -Name 'Path'
+    $namedChildPath = Get-CommandArgumentAst -CommandAst $CommandAst -Name 'ChildPath'
+
+    if ($null -ne $namedPath) {
+        $pathResult = Resolve-ProfileValueAst -Ast $namedPath -KnownVariables $KnownVariables
+
+        if (-not $pathResult.Supported) {
+            return $pathResult
+        }
+
+        $pathParts += $pathResult.Value
+
+        if ($null -ne $namedChildPath) {
+            $childPathResult = Resolve-ProfileValueAst -Ast $namedChildPath -KnownVariables $KnownVariables
+
+            if (-not $childPathResult.Supported) {
+                return $childPathResult
+            }
+
+            $pathParts += $childPathResult.Value
+        }
+    }
+    else {
+        for ($index = 1; $index -lt $CommandAst.CommandElements.Count; $index++) {
+            $element = $CommandAst.CommandElements[$index]
+
+            if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+                $index++
+                continue
+            }
+
+            $partResult = Resolve-ProfileValueAst -Ast $element -KnownVariables $KnownVariables
+
+            if (-not $partResult.Supported) {
+                return $partResult
+            }
+
+            $pathParts += $partResult.Value
+        }
+    }
+
+    if ($pathParts.Count -eq 0) {
+        return [pscustomobject]@{
+            Supported = $false
+            Value     = $null
+            Detail    = 'Join-Path has no supported path arguments.'
+        }
+    }
+
+    $resolvedPath = $pathParts[0]
+
+    for ($index = 1; $index -lt $pathParts.Count; $index++) {
+        $resolvedPath = Join-Path $resolvedPath $pathParts[$index]
+    }
+
+    return [pscustomobject]@{
+        Supported = $true
+        Value     = $resolvedPath
+        Detail    = $null
+    }
+}
+
+function Resolve-ProfileDotSourcePathAst {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.Language.Ast] $Ast,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable] $KnownVariables,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ProfileRoot
+    )
+
+    if ($Ast -is [System.Management.Automation.Language.ParenExpressionAst]) {
+        $pipelineElements = @($Ast.Pipeline.PipelineElements)
+
+        if ($pipelineElements.Count -eq 1) {
+            return Resolve-ProfileDotSourcePathAst -Ast $pipelineElements[0] -KnownVariables $KnownVariables -ProfileRoot $ProfileRoot
+        }
+    }
+
+    if ($Ast -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        return Resolve-ProfileDotSourcePathAst -Ast $Ast.Expression -KnownVariables $KnownVariables -ProfileRoot $ProfileRoot
+    }
+
+    if ($Ast -is [System.Management.Automation.Language.CommandAst]) {
+        $commandName = $Ast.GetCommandName()
+
+        if ([string]::Equals($commandName, 'Join-Path', [System.StringComparison]::OrdinalIgnoreCase)) {
+            $joinPathResult = Resolve-ProfileJoinPathCommandAst -CommandAst $Ast -KnownVariables $KnownVariables
+
+            if (-not $joinPathResult.Supported) {
+                return $joinPathResult
+            }
+
+            return [pscustomobject]@{
+                Supported = $true
+                Value     = Resolve-ProfilePathString -Path $joinPathResult.Value -ProfileRoot $ProfileRoot
+                Detail    = $null
+            }
+        }
+    }
+
+    $valueResult = Resolve-ProfileValueAst -Ast $Ast -KnownVariables $KnownVariables
+
+    if (-not $valueResult.Supported) {
+        return $valueResult
+    }
+
+    return [pscustomobject]@{
+        Supported = $true
+        Value     = Resolve-ProfilePathString -Path $valueResult.Value -ProfileRoot $ProfileRoot
+        Detail    = $null
+    }
+}
+
+function Get-ProfileDotSourceReferences {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [string] $ProfilePath
     )
 
-    $profileRoot = Split-Path -Parent (Resolve-DotfilesFullPath -Path $ProfilePath)
-    $references = @()
-
-    Select-String -Path $ProfilePath -Pattern 'Join-Path' | ForEach-Object {
-        if ($_.Line -match "'([^']+)'") {
-            $relativePath = $Matches[1]
-            $fullPath = Join-Path $profileRoot $relativePath
-            $references += [pscustomobject]@{
-                Line         = $_.LineNumber
-                RelativePath = $relativePath
-                FullPath     = $fullPath
-                Exists       = Test-Path -LiteralPath $fullPath
-            }
-        }
+    $profileFullPath = Resolve-DotfilesFullPath -Path $ProfilePath
+    $profileRoot = Split-Path -Parent $profileFullPath
+    $tokens = $null
+    $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($profileFullPath, [ref] $tokens, [ref] $errors)
+    $knownVariables = @{
+        profileRoot  = $profileRoot
+        PSScriptRoot = $profileRoot
     }
 
-    return $references
+    $dotSourceCommands = @($ast.FindAll({
+        param($node)
+        $node -is [System.Management.Automation.Language.CommandAst] -and
+        $node.InvocationOperator -eq [System.Management.Automation.Language.TokenKind]::Dot
+    }, $true))
+
+    foreach ($command in $dotSourceCommands) {
+        $pathAst = if ($command.CommandElements.Count -gt 0) {
+            $command.CommandElements[0]
+        }
+        else {
+            $null
+        }
+
+        if ($null -eq $pathAst) {
+            [pscustomobject]@{
+                Line         = $command.Extent.StartLineNumber
+                RelativePath = $command.Extent.Text
+                FullPath     = $null
+                Exists       = $false
+                Supported    = $false
+                Detail       = 'Dot-source command has no path expression.'
+            }
+            continue
+        }
+
+        $pathResult = Resolve-ProfileDotSourcePathAst -Ast $pathAst -KnownVariables $knownVariables -ProfileRoot $profileRoot
+
+        [pscustomobject]@{
+            Line         = $command.Extent.StartLineNumber
+            RelativePath = if ($pathResult.Supported) {
+                [System.IO.Path]::GetRelativePath($profileRoot, $pathResult.Value)
+            }
+            else {
+                $pathAst.Extent.Text
+            }
+            FullPath     = $pathResult.Value
+            Exists       = $pathResult.Supported -and (Test-Path -LiteralPath $pathResult.Value)
+            Supported    = $pathResult.Supported
+            Detail       = $pathResult.Detail
+        }
+    }
 }
 
 function Invoke-CpuTemperatureProbe {
@@ -528,10 +785,15 @@ else {
     Add-CheckResult -Results $results -Name 'PowerShell syntax' -Status 'fail' -Detail ($syntaxFailures -join ' | ')
 }
 
-$moduleReferences = @(Get-ProfileModuleReferences -ProfilePath $paths.Source.PowerShellProfile)
-$missingModules = @($moduleReferences | Where-Object { -not $_.Exists })
+$moduleReferences = @(Get-ProfileDotSourceReferences -ProfilePath $paths.Source.PowerShellProfile)
+$unsupportedModules = @($moduleReferences | Where-Object { -not $_.Supported })
+$missingModules = @($moduleReferences | Where-Object { $_.Supported -and -not $_.Exists })
 
-if ($missingModules.Count -eq 0 -and $moduleReferences.Count -gt 0) {
+if ($unsupportedModules.Count -gt 0) {
+    $unsupported = $unsupportedModules | ForEach-Object { "$($_.RelativePath) on line $($_.Line): $($_.Detail)" }
+    Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'fail' -Detail ($unsupported -join '; ')
+}
+elseif ($missingModules.Count -eq 0 -and $moduleReferences.Count -gt 0) {
     Add-CheckResult -Results $results -Name 'PowerShell profile modules' -Status 'pass' -Detail "Resolved $($moduleReferences.Count) module references."
 }
 elseif ($moduleReferences.Count -eq 0) {
