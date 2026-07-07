@@ -1,0 +1,12 @@
+[source]
+PowerShell = powershell
+PowerShellProfile = powershell/Microsoft.PowerShell_profile.ps1
+PowerShellModules = powershell/modules
+Scripts = scripts
+WezTerm = wezterm
+WezTermConfig = wezterm/wezterm.lua
+OhMyPosh = oh-my-posh
+OhMyPoshConfig = oh-my-posh/obsidian-violet-compact.omp.json
+Media = media
+TerminalTheme = media/terminal-themes/nagatoro_dark.png
+CpuTemperatureProbe = scripts/runtime/get-cpu-temperature.ps1

@@ -62,9 +62,10 @@ Install targets - пользовательские пути конкретной
 
 Правила:
 
-- `scripts/lib/paths.ps1` является source of truth для install/check scripts.
-- `powershell/modules/paths.ps1` является source of truth для runtime PowerShell profile helpers.
-- `wezterm/modules/paths.lua` является source of truth для runtime WezTerm paths.
+- `dotfiles.paths` является source of truth для source paths внутри репозитория.
+- `scripts/lib/paths.ps1` является adapter-ом для install/check scripts и дополнительно вычисляет install targets.
+- `powershell/modules/paths.ps1` является runtime PowerShell adapter-ом поверх `dotfiles.paths`.
+- `wezterm/modules/paths.lua` является runtime WezTerm adapter-ом поверх `dotfiles.paths`.
 - Обычные profile helpers не должны собирать пути к файлам репозитория вручную.
 - WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
 - Machine-local absolute paths не должны появляться в profile/scripts logic, кроме вычисленных install targets.
@@ -402,6 +403,8 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 
 `lib/paths.ps1` - внутренняя библиотека для вычисления source paths и install targets. Она dot-source'ится из `install.ps1` и `check.ps1`.
 
+Source paths берутся из корневого `dotfiles.paths`, где хранятся только относительные пути внутри репозитория. Это общий path contract для maintenance scripts, PowerShell runtime profile и WezTerm runtime.
+
 Основные функции:
 
 | Функция | Назначение |
@@ -412,6 +415,13 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `Get-DotfilesPathSet` | Возвращает объект с двумя ветками: `Source` и `Install`. |
 
 Installer/check scripts должны брать пути из `Get-DotfilesPathSet`, а не собирать их вручную через `Join-Path $repoRoot ...`.
+
+## lib/path-contract.ps1
+
+`lib/path-contract.ps1` читает `dotfiles.paths` и строит абсолютные source paths от repository root.
+
+Этот helper используется как `scripts/lib/paths.ps1`, так и runtime `powershell/modules/paths.ps1`, чтобы PowerShell-код не держал две копии одного source path contract.
+
 ## lib/links.ps1
 
 `lib/links.ps1` - внутренняя библиотека. Она dot-source'ится из `install.ps1` и не предназначена для прямого запуска.

@@ -429,10 +429,12 @@ function Invoke-CpuTemperatureProbe {
 
 function Test-CpuTemperatureSensor {
     [CmdletBinding()]
-    param()
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ProbeScript
+    )
 
-    $probeScript = Join-Path $scriptRoot 'runtime\get-cpu-temperature.ps1'
-    $temperature = Invoke-CpuTemperatureProbe -ProbeScript $probeScript
+    $temperature = Invoke-CpuTemperatureProbe -ProbeScript $ProbeScript
 
     if ($null -eq $temperature) {
         return New-CheckResult -Name 'CPU temperature sensor' -Status 'warn' -Detail 'No supported CPU temperature provider found. On Windows, start LibreHardwareMonitor/OpenHardwareMonitor with WMI enabled, enable LibreHardwareMonitor Remote Web Server on port 8085, or expose MSAcpi_ThermalZoneTemperature.'
@@ -850,7 +852,7 @@ else {
     Add-CheckResult -Results $results -Name 'WezTerm config' -Status 'fail' -Detail "Missing config file: $($paths.Source.WezTermConfig)"
 }
 
-$results.Add((Test-CpuTemperatureSensor))
+$results.Add((Test-CpuTemperatureSensor -ProbeScript $paths.Source.CpuTemperatureProbe))
 
 if (Test-Path -LiteralPath $paths.Source.OhMyPoshConfig) {
     try {

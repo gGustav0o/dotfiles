@@ -1,5 +1,7 @@
 Set-StrictMode -Version Latest
 
+. (Join-Path $PSScriptRoot 'path-contract.ps1')
+
 function Get-DotfilesRepositoryRoot {
     [CmdletBinding()]
     param(
@@ -42,19 +44,7 @@ function Get-DotfilesSourcePaths {
     )
 
     $root = Resolve-DotfilesFullPath -Path $RepositoryRoot
-
-    return [pscustomobject]@{
-        Root             = $root
-        PowerShell       = Join-Path $root 'powershell'
-        PowerShellProfile = Join-Path $root 'powershell\Microsoft.PowerShell_profile.ps1'
-        Scripts          = Join-Path $root 'scripts'
-        WezTerm          = Join-Path $root 'wezterm'
-        WezTermConfig    = Join-Path $root 'wezterm\wezterm.lua'
-        OhMyPosh         = Join-Path $root 'oh-my-posh'
-        OhMyPoshConfig   = Join-Path $root 'oh-my-posh\obsidian-violet-compact.omp.json'
-        Media            = Join-Path $root 'media'
-        TerminalTheme    = Join-Path $root 'media\terminal-themes\nagatoro_dark.png'
-    }
+    return Get-DotfilesSourcePathsFromContract -RepositoryRoot $root
 }
 
 function Get-DotfilesInstallTargets {
