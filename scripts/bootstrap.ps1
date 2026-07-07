@@ -18,6 +18,10 @@ Additional extension ids to install.
 .PARAMETER ExcludeExtension
 Extension ids to skip for this bootstrap run.
 
+.PARAMETER OutputMode
+Controls bootstrap progress output. Auto currently uses Plain; Tui can be
+requested explicitly and falls back to Plain when the terminal is not suitable.
+
 .EXAMPLE
 pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -WhatIf
 
@@ -37,7 +41,11 @@ param(
     [string[]] $IncludeExtension = @(),
 
     [Parameter()]
-    [string[]] $ExcludeExtension = @()
+    [string[]] $ExcludeExtension = @(),
+
+    [Parameter()]
+    [ValidateSet('Auto', 'Plain', 'Tui')]
+    [string] $OutputMode = 'Auto'
 )
 
 Set-StrictMode -Version Latest
@@ -46,9 +54,11 @@ $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
 $progressLibrary = Join-Path $scriptRoot 'lib\progress.ps1'
+$tuiLibrary = Join-Path $scriptRoot 'lib\tui.ps1'
 
 . $extensionsLibrary
 . $progressLibrary
+. $tuiLibrary
 
 $catalog = Get-DotfilesExtensionCatalog -RepositoryRoot $repoRoot
 $selection = Resolve-DotfilesExtensionSelection `
@@ -59,30 +69,78 @@ $selection = Resolve-DotfilesExtensionSelection `
 
 $results = New-Object System.Collections.Generic.List[object]
 $totalSteps = $selection.SelectedIds.Count + $selection.DisabledIds.Count
-$progressState = New-DotfilesProgressState -Activity 'Bootstrap terminal extensions' -Total $totalSteps
+$resolvedOutputMode = if ($OutputMode -eq 'Auto') { 'Plain' } else { $OutputMode }
 
-Write-DotfilesProgressHeader `
-    -Title "Bootstrap profile: $($selection.Profile)" `
-    -Detail "Selected: $($selection.SelectedIds.Count); disabled: $($selection.DisabledIds.Count); WhatIf: $WhatIfPreference"
+if ($resolvedOutputMode -eq 'Tui' -and -not (Test-DotfilesTuiSupported)) {
+    Write-Warning 'TUI output is not available in this terminal. Falling back to Plain output.'
+    $resolvedOutputMode = 'Plain'
+}
+
+if ($resolvedOutputMode -eq 'Tui') {
+    $frameAsset = Join-Path $repoRoot 'ascii-arts\Dread-Sigil-frames.txt'
+    $frameSet = Read-DotfilesTuiFrameSet -Path $frameAsset
+    $tuiState = New-DotfilesTuiState `
+        -FrameSet $frameSet `
+        -Title "Bootstrap profile: $($selection.Profile)" `
+        -Total $totalSteps
+}
+else {
+    $progressState = New-DotfilesProgressState -Activity 'Bootstrap terminal extensions' -Total $totalSteps
+
+    Write-DotfilesProgressHeader `
+        -Title "Bootstrap profile: $($selection.Profile)" `
+        -Detail "Selected: $($selection.SelectedIds.Count); disabled: $($selection.DisabledIds.Count); WhatIf: $WhatIfPreference"
+}
 
 foreach ($id in $selection.SelectedIds) {
     $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
-    Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+
+    if ($resolvedOutputMode -eq 'Tui') {
+        Start-DotfilesTuiStep -State $tuiState -Extension $extension -Action 'checking'
+    }
+    else {
+        Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+    }
+
     $result = Install-DotfilesExtension -Catalog $catalog -Extension $extension -WhatIf:$WhatIfPreference
     $results.Add($result)
-    Write-DotfilesProgressStepResult -State $progressState -Result $result
+
+    if ($resolvedOutputMode -eq 'Tui') {
+        Complete-DotfilesTuiStep -State $tuiState -Result $result
+    }
+    else {
+        Write-DotfilesProgressStepResult -State $progressState -Result $result
+    }
 }
 
 foreach ($id in $selection.DisabledIds) {
     $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
-    Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'disabled by selection'
+
+    if ($resolvedOutputMode -eq 'Tui') {
+        Start-DotfilesTuiStep -State $tuiState -Extension $extension -Action 'disabled by selection'
+    }
+    else {
+        Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'disabled by selection'
+    }
+
     $result = New-DotfilesExtensionResult -Extension $extension -Status 'disabled' -Detail 'Disabled by selection.'
     $results.Add($result)
-    Write-DotfilesProgressStepResult -State $progressState -Result $result
+
+    if ($resolvedOutputMode -eq 'Tui') {
+        Complete-DotfilesTuiStep -State $tuiState -Result $result
+    }
+    else {
+        Write-DotfilesProgressStepResult -State $progressState -Result $result
+    }
 }
 
-Complete-DotfilesProgress -State $progressState
-Write-DotfilesProgressSummary -Results @($results.ToArray()) -Title 'Bootstrap summary'
+if ($resolvedOutputMode -eq 'Plain') {
+    Complete-DotfilesProgress -State $progressState
+    Write-DotfilesProgressSummary -Results @($results.ToArray()) -Title 'Bootstrap summary'
+}
+else {
+    Complete-DotfilesTui -State $tuiState
+}
 
 Write-Host ''
 Write-Host "Bootstrap results ($($selection.Profile))"

@@ -26,6 +26,9 @@ Passed through to install.ps1.
 .PARAMETER ReplacePowerShellProfile
 Passed through to install.ps1.
 
+.PARAMETER OutputMode
+Passed through to bootstrap.ps1.
+
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -WhatIf
 
@@ -51,7 +54,11 @@ param(
     [switch] $SkipPowerShellProfile,
 
     [Parameter()]
-    [switch] $ReplacePowerShellProfile
+    [switch] $ReplacePowerShellProfile,
+
+    [Parameter()]
+    [ValidateSet('Auto', 'Plain', 'Tui')]
+    [string] $OutputMode = 'Auto'
 )
 
 Set-StrictMode -Version Latest
@@ -90,6 +97,9 @@ function New-DotfilesSetupForwardedArgs {
     if ($WhatIfPreference) {
         $argsList += '-WhatIf'
     }
+
+    $argsList += '-OutputMode'
+    $argsList += $OutputMode
 
     return $argsList
 }
@@ -138,6 +148,7 @@ if (-not $isPowerShellCore) {
     -Profile $ExtensionProfile `
     -IncludeExtension $IncludeExtension `
     -ExcludeExtension $ExcludeExtension `
+    -OutputMode $OutputMode `
     -WhatIf:$WhatIfPreference
 
 if (-not $?) {

@@ -6,6 +6,7 @@
 
 - `setup.ps1` - high-level точка входа для чистой машины: bootstrap зависимостей, установка dotfiles, проверка.
 - `bootstrap.ps1` - установка внешних программ и PowerShell-модулей из manifest-а.
+- `preview-tui.ps1` - безопасный fake preview TUI renderer-а без установки внешних программ.
 - `inventory.ps1` - read-only инвентаризация известных расширений и зависимостей.
 - `install.ps1` - публичная точка входа установщика.
 - `check.ps1` - read-only проверка репозитория, конфигов и install-state.
@@ -541,6 +542,51 @@ exists: 8, installed: 6
 
 Этот вывод намеренно отделен от install logic. Форматирование находится в `scripts/lib/progress.ps1`, а detection/install logic остается в `scripts/lib/extensions.ps1`.
 
+Bootstrap также имеет параметр `-OutputMode`:
+
+| Режим | Значение |
+| --- | --- |
+| `Auto` | Безопасный режим по умолчанию. Сейчас выбирает `Plain`, пока TUI-визуал не утвержден окончательно. |
+| `Plain` | Стабильный line-oriented вывод для обычной консоли, логов и CI. |
+| `Tui` | Экспериментальный split-screen renderer. Если терминал не интерактивный или слишком маленький, откатывается в `Plain`. |
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -OutputMode Plain
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -OutputMode Tui -WhatIf
+```
+
+TUI renderer находится отдельно в `scripts/lib/tui.ps1`. Он читает frame assets из `ascii-arts`, рендерит split-screen состояние и не содержит logic установки. `scripts/lib/extensions.ps1` не зависит от TUI и остается install/detection engine.
+
+Для визуальной проверки TUI без установки есть fake preview:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\preview-tui.ps1
+pwsh -NoLogo -NoProfile -File scripts\preview-tui.ps1 -DelayMs 120
+```
+
+`preview-tui.ps1` проигрывает deterministic fake-события через тот же renderer, который использует bootstrap. Он не читает manifest, не запускает `winget` и не изменяет систему. Если терминал не подходит для TUI, он печатает plain fallback с теми же fake-событиями.
+
+### TUI Asset Contract
+
+ASCII/TUI assets хранятся как data files в `ascii-arts`. Анимированные frame assets используют секции:
+
+```text
+[frame idle-1]
+...
+
+[frame success]
+...
+```
+
+Правила:
+
+- frame name является стабильным id;
+- файл хранится в UTF-8;
+- trailing spaces не используются;
+- пустые строки внутри frame разрешены;
+- renderer сам выравнивает ширину и высоту;
+- ассеты не содержат исполняемый PowerShell.
+
 ## setup.ps1
 
 `setup.ps1` - высокоуровневый сценарий для новой машины, где уже есть `git` и `winget`.
@@ -570,6 +616,12 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Profile Full -ExcludeExtension temperature-monitor
+```
+
+`setup.ps1` пробрасывает `-OutputMode` в bootstrap:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Profile Full -OutputMode Plain
 ```
 
 ## lib/paths.ps1
