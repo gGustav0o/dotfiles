@@ -12,7 +12,7 @@ function Test-DotfilesSplashEnabled {
         return $false
     }
 
-    if ($global:DotfilesSplashShown) {
+    if ([bool] (Get-Variable -Name DotfilesSplashShown -Scope Global -ValueOnly -ErrorAction SilentlyContinue)) {
         return $false
     }
 
