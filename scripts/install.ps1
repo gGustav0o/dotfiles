@@ -56,7 +56,17 @@ param(
     [switch] $SkipPowerShellProfile,
 
     [Parameter()]
-    [switch] $ReplacePowerShellProfile
+    [switch] $ReplacePowerShellProfile,
+
+    [Parameter()]
+    [Alias('Profile')]
+    [string] $ExtensionProfile = 'Default',
+
+    [Parameter()]
+    [string[]] $IncludeExtension = @(),
+
+    [Parameter()]
+    [string[]] $ExcludeExtension = @()
 )
 
 Set-StrictMode -Version Latest
@@ -69,9 +79,11 @@ $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $linksLibrary = Join-Path $scriptRoot 'lib\links.ps1'
 $pathsLibrary = Join-Path $scriptRoot 'lib\paths.ps1'
+$extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
 
 . $linksLibrary
 . $pathsLibrary
+. $extensionsLibrary
 
 function New-InstallResult {
     [CmdletBinding()]
@@ -439,14 +451,16 @@ function Set-PowerShellProfileLoader {
 $installResults = New-Object System.Collections.Generic.List[object]
 $dependencyResults = New-Object System.Collections.Generic.List[object]
 
-$dependencyResults.Add((Test-InstallCommand -Name 'pwsh' -Required))
-$dependencyResults.Add((Test-InstallCommand -Name 'wezterm' -Required))
-$dependencyResults.Add((Test-InstallCommand -Name 'oh-my-posh' -Required))
-$dependencyResults.Add((Test-InstallCommand -Name 'rg'))
-$dependencyResults.Add((Test-InstallCommand -Name 'eza'))
-$dependencyResults.Add((Test-InstallCommand -Name 'nano'))
-$dependencyResults.Add((Test-InstallModule -Name 'PSReadLine'))
-$dependencyResults.Add((Test-InstallModule -Name 'Terminal-Icons'))
+$extensionCatalog = Get-DotfilesExtensionCatalog -RepositoryRoot $repoRoot
+$extensionSelection = Resolve-DotfilesExtensionSelection `
+    -Catalog $extensionCatalog `
+    -Profile $ExtensionProfile `
+    -IncludeExtension $IncludeExtension `
+    -ExcludeExtension $ExcludeExtension
+
+foreach ($dependencyResult in Get-DotfilesExtensionDependencyResults -Catalog $extensionCatalog -Selection $extensionSelection) {
+    $dependencyResults.Add($dependencyResult)
+}
 
 $paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
 
@@ -464,7 +478,7 @@ else {
 }
 
 Write-Host ''
-Write-Host 'Dependency check'
+Write-Host "Dependency check ($($extensionSelection.Profile))"
 $dependencyResults | Format-Table -AutoSize Name, Status, Detail
 
 Write-Host ''

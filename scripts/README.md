@@ -2,14 +2,25 @@
 
 Эта директория содержит операционные скрипты для установки и обслуживания terminal dotfiles из репозитория.
 
-Сейчас есть четыре скриптовых артефакта:
+Сейчас есть несколько скриптовых артефактов:
 
+- `setup.ps1` - high-level точка входа для чистой машины: bootstrap зависимостей, установка dotfiles, проверка.
+- `bootstrap.ps1` - установка внешних программ и PowerShell-модулей из manifest-а.
+- `inventory.ps1` - read-only инвентаризация известных расширений и зависимостей.
 - `install.ps1` - публичная точка входа установщика.
 - `check.ps1` - read-only проверка репозитория, конфигов и install-state.
 - `lib/links.ps1` - внутренняя библиотека для безопасной работы со ссылками, директориями и backup-файлами.
+- `lib/extensions.ps1` - внутренняя библиотека для чтения manifest-а расширений, выбора профиля, detection и bootstrap-install.
 - `runtime/get-cpu-temperature.ps1` - read-only probe температуры CPU для `check.ps1` и WezTerm statusline.
 
-Установщик не ставит внешние программы. Он проверяет наличие зависимостей, создает live-ссылки на репозиторий и добавляет managed loader в текущий PowerShell profile.
+Список внешних компонентов находится в корневом `dotfiles.extensions.json`.
+
+Разделение обязанностей:
+
+- `setup.ps1` оркестрирует полный сценарий новой машины.
+- `bootstrap.ps1` устанавливает внешние программы и модули.
+- `install.ps1` не ставит внешние программы; он проверяет наличие выбранных зависимостей, создает live-ссылки на репозиторий и добавляет managed loader в текущий PowerShell profile.
+- `check.ps1` ничего не меняет и валидирует текущее состояние.
 
 ## Быстрый Старт
 
@@ -17,6 +28,26 @@
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -WhatIf
+```
+
+На чистой машине, где уже есть `git` и `winget`, используй общий setup:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -WhatIf
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+Посмотреть известные расширения и текущее состояние:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\inventory.ps1
+```
+
+Поставить только внешние зависимости без линковки dotfiles:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -WhatIf
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1
 ```
 
 Проверить репозиторий и конфиги:
@@ -35,6 +66,18 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -SkipPowerShellProfile
+```
+
+Использовать минимальный профиль расширений:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\setup.ps1 -Profile Minimal
+```
+
+Отключить конкретный внешний компонент для запуска:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\setup.ps1 -ExcludeExtension eza,temperature-monitor
 ```
 
 Заменить текущий PowerShell profile на минимальный managed loader, сохранив старый профиль в backup:
@@ -66,6 +109,7 @@ Install targets - пользовательские пути конкретной
 - `scripts/lib/paths.ps1` является adapter-ом для install/check scripts и дополнительно вычисляет install targets.
 - `powershell/modules/paths.ps1` является runtime PowerShell adapter-ом поверх `dotfiles.paths`.
 - `wezterm/modules/paths.lua` является runtime WezTerm adapter-ом поверх `dotfiles.paths`.
+- `dotfiles.extensions.json` является source of truth для внешних программ, PowerShell-модулей и capability-компонентов.
 - Обычные profile helpers не должны собирать пути к файлам репозитория вручную.
 - WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
 - Machine-local absolute paths не должны появляться в profile/scripts logic, кроме вычисленных install targets.
@@ -95,6 +139,8 @@ paths.terminal_theme
 ## install.ps1
 
 `install.ps1` устанавливает репозиторий как live dotfiles. Вместо копирования конфигов он связывает стандартные пользовательские пути с директориями репозитория. После этого изменения в репозитории можно проверять сразу, без повторной установки.
+
+`install.ps1` не устанавливает внешние программы. Он только показывает `Dependency check` для выбранного extension profile. Для установки внешних компонентов используй `bootstrap.ps1` или общий `setup.ps1`.
 
 ### Что Устанавливается
 
@@ -220,27 +266,27 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
 
 Перед результатами установки скрипт выводит таблицу `Dependency check`.
 
-Обязательные команды:
+Состав таблицы берется из `dotfiles.extensions.json` и выбранного profile:
 
-| Имя | Зачем нужно |
+| Profile | Назначение |
 | --- | --- |
-| `pwsh` | PowerShell 7 для профиля и скриптов. |
-| `wezterm` | Терминал, который загружает конфиг. |
-| `oh-my-posh` | Prompt renderer для темы. |
+| `Minimal` | Только базовый терминал: `pwsh`, `wezterm`, `oh-my-posh`. |
+| `Default` | Базовый терминал плюс ежедневные удобства: `rg`, `eza`, `nano`, `PSReadLine`, `Terminal-Icons`. |
+| `Full` | Default плюс дополнительные CLI для архивов, preview/fuzzy workflows, smart cd и temperature provider. |
 
-Опциональные команды и модули:
+Параметры выбора:
 
-| Имя | Зачем нужно |
-| --- | --- |
-| `rg` | Быстрый поиск, используется helper-функциями профиля. |
-| `eza` | Улучшенные `ls`/`ll`/`la` aliases. |
-| `nano` | Fallback-редактор для `edit-profile` и `edit-wezterm`, если `$env:EDITOR` и `$env:VISUAL` не заданы. На Windows после него используется `notepad`. |
-| `PSReadLine` | История, completion, readline-настройки. |
-| `Terminal-Icons` | Иконки файлов и директорий в shell output. |
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Profile Minimal
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Profile Full -ExcludeExtension temperature-monitor
+pwsh -NoLogo -NoProfile -File scripts\install.ps1 -IncludeExtension bat,zoxide
+```
 
 Если обязательная зависимость отсутствует, установщик завершится с кодом `1`.
 
 Если отсутствует опциональная зависимость, она будет показана как `optional-missing`, но установка не блокируется.
+
+Если компонент выключен через `-ExcludeExtension`, он будет показан как `disabled` и не будет блокировать установку.
 
 ### Статусы Установки
 
@@ -397,6 +443,119 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -Force -WhatIf
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
+```
+
+## dotfiles.extensions.json
+
+`dotfiles.extensions.json` описывает внешние компоненты терминального окружения. Это единый manifest для `inventory.ps1`, `bootstrap.ps1`, `setup.ps1` и dependency check в `install.ps1`.
+
+Типы компонентов:
+
+| Kind | Назначение |
+| --- | --- |
+| `cli` | Внешняя команда в `PATH`, например `rg`, `eza`, `wezterm`. |
+| `powershell-module` | PowerShell module, например `Terminal-Icons`. |
+| `capability` | Возможность окружения, которая может требовать отдельного приложения или ручного включения, например CPU temperature provider. |
+
+Поля компонента:
+
+| Поле | Назначение |
+| --- | --- |
+| `id` | Стабильный machine-readable id для `-IncludeExtension` и `-ExcludeExtension`. |
+| `name` | Человекочитаемое имя для таблиц. |
+| `kind` | Тип detection/install logic. |
+| `role` | `required` блокирует выбранный install profile при отсутствии; `optional` не блокирует. |
+| `usedBy` | Где компонент используется. |
+| `detect` | Правило проверки: command, module или probe. |
+| `install` | Правило установки через `winget` или `Install-Module`. |
+| `postInstall` | Ручные действия после установки, если они нужны. |
+
+Правила расширения manifest-а:
+
+- Добавляй новый компонент в `extensions`.
+- Добавляй его id в один или несколько profiles: `Minimal`, `Default`, `Full`.
+- Runtime profile должен иметь fallback, если optional-компонента нет.
+- Если компонент требует ручного включения, отражай это в `postInstall`, а не прячь в bootstrap logic.
+- Не добавляй machine-local absolute paths в manifest.
+
+## inventory.ps1
+
+`inventory.ps1` ничего не меняет. Он показывает, какие компоненты выбраны профилем и что сейчас найдено на машине.
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\inventory.ps1
+pwsh -NoLogo -NoProfile -File scripts\inventory.ps1 -Profile Full
+pwsh -NoLogo -NoProfile -File scripts\inventory.ps1 -Profile Full -ExcludeExtension eza,temperature-monitor
+```
+
+Статусы:
+
+| Статус | Значение |
+| --- | --- |
+| `found` | Компонент найден. |
+| `missing` | Выбранный required-компонент не найден. |
+| `optional-missing` | Выбранный optional-компонент не найден. |
+| `disabled` | Компонент явно выключен через `-ExcludeExtension`. |
+
+## bootstrap.ps1
+
+`bootstrap.ps1` устанавливает выбранные внешние компоненты. Он отделен от `install.ps1`, чтобы dotfiles linking оставался безопасным и предсказуемым.
+
+План без изменений:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -WhatIf
+```
+
+Установка default profile:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1
+```
+
+Минимальная установка:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -Profile Minimal
+```
+
+Полная установка без CPU temperature provider:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -Profile Full -ExcludeExtension temperature-monitor
+```
+
+Bootstrap поддерживает `-WhatIf`. Все install operations идут через manifest и возвращают structured results.
+
+## setup.ps1
+
+`setup.ps1` - высокоуровневый сценарий для новой машины, где уже есть `git` и `winget`.
+
+Он выполняет:
+
+1. Проверку `git` и `winget`.
+2. Установку PowerShell 7 через `winget`, если `pwsh` отсутствует.
+3. Перезапуск себя через `pwsh`, если был запущен из Windows PowerShell.
+4. `bootstrap.ps1` для выбранного profile.
+5. `install.ps1` для live-ссылок и loader-ов.
+6. `check.ps1`, если это не `-WhatIf`.
+
+План:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -WhatIf
+```
+
+Применение:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+```
+
+Профили и исключения пробрасываются в bootstrap и install:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Profile Full -ExcludeExtension temperature-monitor
 ```
 
 ## lib/paths.ps1

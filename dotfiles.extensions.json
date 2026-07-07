@@ -1,0 +1,252 @@
+{
+  "version": 1,
+  "profiles": {
+    "Minimal": [
+      "pwsh",
+      "wezterm",
+      "oh-my-posh"
+    ],
+    "Default": [
+      "pwsh",
+      "wezterm",
+      "oh-my-posh",
+      "rg",
+      "eza",
+      "nano",
+      "psreadline",
+      "terminal-icons"
+    ],
+    "Full": [
+      "pwsh",
+      "wezterm",
+      "oh-my-posh",
+      "rg",
+      "eza",
+      "nano",
+      "psreadline",
+      "terminal-icons",
+      "7zip",
+      "bat",
+      "fzf",
+      "zoxide",
+      "temperature-monitor"
+    ]
+  },
+  "extensions": [
+    {
+      "id": "pwsh",
+      "name": "PowerShell 7",
+      "kind": "cli",
+      "role": "required",
+      "usedBy": [
+        "PowerShell profile",
+        "maintenance scripts"
+      ],
+      "detect": {
+        "command": "pwsh"
+      },
+      "install": {
+        "method": "winget",
+        "id": "Microsoft.PowerShell"
+      }
+    },
+    {
+      "id": "wezterm",
+      "name": "WezTerm",
+      "kind": "cli",
+      "role": "required",
+      "usedBy": [
+        "terminal emulator",
+        "wezterm config"
+      ],
+      "detect": {
+        "command": "wezterm"
+      },
+      "install": {
+        "method": "winget",
+        "id": "wez.wezterm"
+      }
+    },
+    {
+      "id": "oh-my-posh",
+      "name": "Oh My Posh",
+      "kind": "cli",
+      "role": "required",
+      "usedBy": [
+        "PowerShell prompt"
+      ],
+      "detect": {
+        "command": "oh-my-posh"
+      },
+      "install": {
+        "method": "winget",
+        "id": "JanDeDobbeleer.OhMyPosh"
+      }
+    },
+    {
+      "id": "rg",
+      "name": "ripgrep",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "grep helper",
+        "developer search"
+      ],
+      "detect": {
+        "command": "rg"
+      },
+      "install": {
+        "method": "winget",
+        "id": "BurntSushi.ripgrep.MSVC"
+      }
+    },
+    {
+      "id": "eza",
+      "name": "eza",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "ls helpers"
+      ],
+      "detect": {
+        "command": "eza"
+      },
+      "install": {
+        "method": "winget",
+        "id": "eza-community.eza"
+      }
+    },
+    {
+      "id": "nano",
+      "name": "nano",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "editor fallback"
+      ],
+      "detect": {
+        "command": "nano"
+      },
+      "install": {
+        "method": "winget",
+        "id": "GNU.Nano"
+      }
+    },
+    {
+      "id": "psreadline",
+      "name": "PSReadLine",
+      "kind": "powershell-module",
+      "role": "optional",
+      "usedBy": [
+        "interactive line editing"
+      ],
+      "detect": {
+        "module": "PSReadLine"
+      },
+      "install": {
+        "method": "powershell-module",
+        "name": "PSReadLine"
+      }
+    },
+    {
+      "id": "terminal-icons",
+      "name": "Terminal-Icons",
+      "kind": "powershell-module",
+      "role": "optional",
+      "usedBy": [
+        "directory listing icons"
+      ],
+      "detect": {
+        "module": "Terminal-Icons"
+      },
+      "install": {
+        "method": "powershell-module",
+        "name": "Terminal-Icons"
+      }
+    },
+    {
+      "id": "7zip",
+      "name": "7-Zip",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "archive workflows"
+      ],
+      "detect": {
+        "command": "7z"
+      },
+      "install": {
+        "method": "winget",
+        "id": "7zip.7zip"
+      }
+    },
+    {
+      "id": "bat",
+      "name": "bat",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "file preview workflows"
+      ],
+      "detect": {
+        "command": "bat"
+      },
+      "install": {
+        "method": "winget",
+        "id": "sharkdp.bat"
+      }
+    },
+    {
+      "id": "fzf",
+      "name": "fzf",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "fuzzy finder workflows"
+      ],
+      "detect": {
+        "command": "fzf"
+      },
+      "install": {
+        "method": "winget",
+        "id": "junegunn.fzf"
+      }
+    },
+    {
+      "id": "zoxide",
+      "name": "zoxide",
+      "kind": "cli",
+      "role": "optional",
+      "usedBy": [
+        "smart directory jumping"
+      ],
+      "detect": {
+        "command": "zoxide"
+      },
+      "install": {
+        "method": "winget",
+        "id": "ajeetdsouza.zoxide"
+      }
+    },
+    {
+      "id": "temperature-monitor",
+      "name": "CPU temperature provider",
+      "kind": "capability",
+      "role": "optional",
+      "usedBy": [
+        "WezTerm statusline"
+      ],
+      "detect": {
+        "probe": "CpuTemperatureProbe"
+      },
+      "install": {
+        "method": "winget",
+        "id": "LibreHardwareMonitor.LibreHardwareMonitor"
+      },
+      "postInstall": [
+        "Start LibreHardwareMonitor or OpenHardwareMonitor.",
+        "Enable WMI or LibreHardwareMonitor Remote Web Server on 127.0.0.1:8085."
+      ]
+    }
+  ]
+}
