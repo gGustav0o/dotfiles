@@ -56,7 +56,7 @@ function ritual {
     param(
         [Parameter()]
         [ValidateRange(25, 2000)]
-        [int] $TickMs = 130,
+        [int] $TickMs = 90,
 
         [Parameter()]
         [switch] $Force,

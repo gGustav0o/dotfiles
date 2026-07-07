@@ -362,6 +362,16 @@ function Get-DotfilesTuiFrame {
     return @($FrameSet.Frames[$FrameSet.Names[0]])
 }
 
+function Get-DotfilesTuiLoopFrameNames {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $FrameSet
+    )
+
+    return @($FrameSet.Names | Where-Object { $_ -match '^loop-' })
+}
+
 function New-DotfilesTuiState {
     [CmdletBinding()]
     param(
@@ -400,15 +410,7 @@ function New-DotfilesTuiState {
         RightWidth   = $rightWidth
         RenderHeight = $renderHeight
         LogLimit     = $LogLimit
-        LoopFrames   = @(
-            'loop-1', 'loop-13', 'loop-2', 'loop-3', 'loop-14', 'loop-4',
-            'loop-5', 'loop-15', 'loop-6', 'loop-16', 'loop-7', 'loop-17',
-            'loop-8', 'loop-18', 'loop-9', 'loop-10', 'loop-19', 'loop-11',
-            'loop-20', 'loop-12', 'loop-20', 'loop-11', 'loop-19', 'loop-10',
-            'loop-9', 'loop-18', 'loop-8', 'loop-17', 'loop-7', 'loop-16',
-            'loop-6', 'loop-15', 'loop-5', 'loop-4', 'loop-14', 'loop-3',
-            'loop-2', 'loop-13'
-        )
+        LoopFrames   = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex    = 0
         HasRendered  = $false
         CurrentId    = ''
@@ -583,15 +585,7 @@ function New-DotfilesTuiAmbientState {
         RightWidth     = $rightWidth
         RenderHeight   = $renderHeight
         RightLineLimit = $RightLineLimit
-        LoopFrames     = @(
-            'loop-1', 'loop-13', 'loop-2', 'loop-3', 'loop-14', 'loop-4',
-            'loop-5', 'loop-15', 'loop-6', 'loop-16', 'loop-7', 'loop-17',
-            'loop-8', 'loop-18', 'loop-9', 'loop-10', 'loop-19', 'loop-11',
-            'loop-20', 'loop-12', 'loop-20', 'loop-11', 'loop-19', 'loop-10',
-            'loop-9', 'loop-18', 'loop-8', 'loop-17', 'loop-7', 'loop-16',
-            'loop-6', 'loop-15', 'loop-5', 'loop-4', 'loop-14', 'loop-3',
-            'loop-2', 'loop-13'
-        )
+        LoopFrames     = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex      = 0
         HasRendered    = $false
         Theme          = $Theme

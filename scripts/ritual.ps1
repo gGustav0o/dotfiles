@@ -9,7 +9,7 @@ Ctrl+C. WezTerm integration can observe dotfiles_ritual_active through OSC 1337
 SetUserVar.
 
 .PARAMETER TickMs
-Delay between frames in milliseconds. Defaults to 130.
+Delay between frames in milliseconds. Defaults to 90.
 
 .PARAMETER Force
 Run even when the terminal capability check fails.
@@ -25,7 +25,7 @@ pwsh -NoLogo -NoProfile -File scripts\ritual.ps1
 param(
     [Parameter()]
     [ValidateRange(25, 2000)]
-    [int] $TickMs = 130,
+    [int] $TickMs = 90,
 
     [Parameter()]
     [switch] $Force,
