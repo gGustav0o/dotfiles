@@ -114,8 +114,8 @@ function Get-DotfilesRitualLines {
     )
 }
 
-if (-not $Force -and -not (Test-DotfilesTuiSupported -MinimumWidth 90 -MinimumHeight 24)) {
-    Write-Warning 'Ritual TUI is not available in this terminal. Run in an interactive terminal with at least 90x24 cells, or pass -Force.'
+if (-not $Force -and -not (Test-DotfilesTuiSupported)) {
+    Write-Warning 'Ritual TUI is not available in this terminal. Run in an interactive terminal with at least 64x20 cells, or pass -Force.'
     exit 1
 }
 
@@ -123,7 +123,6 @@ $frameSet = Read-DotfilesTuiFrameSet -Path $frameAsset
 $state = New-DotfilesTuiAmbientState `
     -FrameSet $frameSet `
     -Title 'DREAD SIGIL RITUAL' `
-    -RightLineLimit 18 `
     -Theme (New-DotfilesTuiObsidianRitualTheme)
 $escapeChar = [char] 27
 $tick = 0

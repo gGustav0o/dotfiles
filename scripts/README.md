@@ -548,7 +548,7 @@ Bootstrap также имеет параметр `-OutputMode`:
 | --- | --- |
 | `Auto` | Режим по умолчанию. В подходящем интерактивном терминале выбирает `Tui`, иначе откатывается в `Plain`. |
 | `Plain` | Стабильный line-oriented вывод для обычной консоли, логов и CI. |
-| `Tui` | Экспериментальный split-screen renderer. Если терминал не интерактивный или слишком маленький, откатывается в `Plain`. |
+| `Tui` | Экспериментальный split-screen renderer. Если терминал не интерактивный или меньше compact-порога `64x20`, откатывается в `Plain`. |
 
 ```powershell
 pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -OutputMode Plain
@@ -556,6 +556,8 @@ pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -OutputMode Tui -WhatIf
 ```
 
 TUI renderer находится отдельно в `scripts/lib/tui.ps1`. Он читает frame assets из `ascii-arts`, рендерит split-screen состояние и не содержит logic установки. `scripts/lib/extensions.ps1` не зависит от TUI и остается install/detection engine.
+
+Layout выбирается автоматически: `Full` используется в больших окнах примерно от `100x28`, а `Compact` сохраняет ту же анимацию с более узкой левой областью и сокращенной правой панелью примерно от `64x20`.
 
 Для визуальной проверки TUI без установки есть fake preview:
 
@@ -573,7 +575,7 @@ ritual
 pwsh -NoLogo -NoProfile -File scripts\ritual.ps1
 ```
 
-Он крутит Dread Sigil loop до отмены через `Ctrl+C`. В WezTerm сочетание `Ctrl+Alt+G` запускает `ritual`, а повторное нажатие отправляет `Ctrl+C` в активный pane. Состояние синхронизируется через WezTerm user var `dotfiles_ritual_active`, поэтому renderer остается PowerShell foreground-процессом, а WezTerm отвечает только за toggle.
+Он крутит Dread Sigil loop до отмены через `Ctrl+C`. В WezTerm сочетание `Ctrl+Alt+G` запускает `ritual`, а повторное нажатие отправляет `Ctrl+C` в активный pane. Состояние синхронизируется через WezTerm user var `dotfiles_ritual_active`, поэтому renderer остается PowerShell foreground-процессом, а WezTerm отвечает только за toggle. Ritual использует тот же `Full`/`Compact` layout resolver, что и bootstrap TUI.
 
 ### TUI Asset Contract
 

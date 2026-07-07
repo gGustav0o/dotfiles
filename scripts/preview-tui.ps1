@@ -115,7 +115,7 @@ $useTui = $ForceTui -or (Test-DotfilesTuiSupported)
 if (-not $useTui) {
     Write-Host ''
     Write-Host 'TUI preview fallback'
-    Write-Host 'The current terminal is not suitable for TUI rendering. Run this script in an interactive terminal with at least 100x28 cells to see the split-screen preview.'
+    Write-Host 'The current terminal is not suitable for TUI rendering. Run this script in an interactive terminal with at least 64x20 cells to see the split-screen preview.'
     Write-Host ''
 
     $index = 0

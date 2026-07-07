@@ -4,10 +4,10 @@ function Test-DotfilesTuiSupported {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [int] $MinimumWidth = 100,
+        [int] $MinimumWidth = 64,
 
         [Parameter()]
-        [int] $MinimumHeight = 28
+        [int] $MinimumHeight = 20
     )
 
     try {
@@ -546,6 +546,102 @@ function Get-DotfilesTuiLoopFrameNames {
     return @($FrameSet.Names | Where-Object { $_ -match '^loop-' })
 }
 
+function Get-DotfilesTuiFrameSetMetrics {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $FrameSet
+    )
+
+    $maxWidth = 0
+    $maxHeight = 0
+
+    foreach ($name in @($FrameSet.Names)) {
+        $lines = @($FrameSet.Frames[$name])
+        $maxHeight = [Math]::Max($maxHeight, $lines.Count)
+
+        foreach ($line in $lines) {
+            $maxWidth = [Math]::Max($maxWidth, (Get-DotfilesDisplayWidth -Text $line))
+        }
+    }
+
+    return [pscustomobject]@{
+        MaxWidth  = $maxWidth
+        MaxHeight = $maxHeight
+    }
+}
+
+function Resolve-DotfilesTuiLayout {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $FrameSet,
+
+        [Parameter()]
+        [ValidateSet('Auto', 'Full', 'Compact')]
+        [string] $Layout = 'Auto',
+
+        [Parameter()]
+        [ValidateSet('Progress', 'Ambient')]
+        [string] $Kind = 'Progress',
+
+        [Parameter()]
+        [int] $LeftWidth = 0,
+
+        [Parameter()]
+        [int] $LineLimit = 0
+    )
+
+    $consoleSize = Get-DotfilesTuiConsoleSize
+    $metrics = Get-DotfilesTuiFrameSetMetrics -FrameSet $FrameSet
+    $resolvedLayout = if ($Layout -eq 'Auto') {
+        if ($consoleSize.Width -ge 100 -and $consoleSize.Height -ge 28) {
+            'Full'
+        }
+        else {
+            'Compact'
+        }
+    }
+    else {
+        $Layout
+    }
+
+    $defaultLeftWidth = if ($resolvedLayout -eq 'Full') {
+        42
+    }
+    else {
+        [Math]::Max(28, $metrics.MaxWidth + 4)
+    }
+    $resolvedLeftWidth = if ($LeftWidth -gt 0) { $LeftWidth } else { $defaultLeftWidth }
+
+    $rightMinimumWidth = if ($resolvedLayout -eq 'Full') { 40 } else { 28 }
+    $rightWidth = [Math]::Max($rightMinimumWidth, $consoleSize.Width - $resolvedLeftWidth - 5)
+
+    $defaultLineLimit = if ($Kind -eq 'Ambient') {
+        if ($resolvedLayout -eq 'Full') { 18 } else { 12 }
+    }
+    else {
+        if ($resolvedLayout -eq 'Full') { 14 } else { 8 }
+    }
+    $resolvedLineLimit = if ($LineLimit -gt 0) { $LineLimit } else { $defaultLineLimit }
+
+    $minimumContentHeight = if ($resolvedLayout -eq 'Full') { 18 } else { 16 }
+    $lineOverhead = if ($Kind -eq 'Ambient') { 4 } else { 10 }
+    $availableHeight = [Math]::Max($consoleSize.Height - 2, 1)
+    $desiredHeight = [Math]::Max(
+        [Math]::Max($minimumContentHeight, $metrics.MaxHeight + 5),
+        $resolvedLineLimit + $lineOverhead
+    )
+
+    return [pscustomobject]@{
+        Name         = $resolvedLayout
+        LeftWidth    = $resolvedLeftWidth
+        RightWidth   = $rightWidth
+        RenderHeight = [Math]::Min($availableHeight, $desiredHeight)
+        LineLimit    = $resolvedLineLimit
+    }
+}
+
 function New-DotfilesTuiState {
     [CmdletBinding()]
     param(
@@ -559,35 +655,37 @@ function New-DotfilesTuiState {
         [int] $Total,
 
         [Parameter()]
-        [int] $LeftWidth = 42,
+        [ValidateSet('Auto', 'Full', 'Compact')]
+        [string] $Layout = 'Auto',
 
         [Parameter()]
-        [int] $LogLimit = 14,
+        [int] $LeftWidth = 0,
+
+        [Parameter()]
+        [int] $LogLimit = 0,
 
         [Parameter()]
         [AllowNull()]
         [object] $Theme
     )
 
-    $consoleSize = Get-DotfilesTuiConsoleSize
-    $frameHeight = 0
-
-    foreach ($name in @($FrameSet.Names)) {
-        $frameHeight = [Math]::Max($frameHeight, @($FrameSet.Frames[$name]).Count)
-    }
-
-    $renderHeight = [Math]::Min($consoleSize.Height - 2, [Math]::Max([Math]::Max(18, $frameHeight + 5), $LogLimit + 10))
-    $rightWidth = [Math]::Max(40, $consoleSize.Width - $LeftWidth - 5)
+    $layoutSpec = Resolve-DotfilesTuiLayout `
+        -FrameSet $FrameSet `
+        -Layout $Layout `
+        -Kind 'Progress' `
+        -LeftWidth $LeftWidth `
+        -LineLimit $LogLimit
 
     return [pscustomobject]@{
         FrameSet     = $FrameSet
         Title        = $Title
         Total        = $Total
         Index        = 0
-        LeftWidth    = $LeftWidth
-        RightWidth   = $rightWidth
-        RenderHeight = $renderHeight
-        LogLimit     = $LogLimit
+        Layout       = $layoutSpec.Name
+        LeftWidth    = $layoutSpec.LeftWidth
+        RightWidth   = $layoutSpec.RightWidth
+        RenderHeight = $layoutSpec.RenderHeight
+        LogLimit     = $layoutSpec.LineLimit
         LoopFrames   = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex    = 0
         PulseIndex   = 0
@@ -747,33 +845,35 @@ function New-DotfilesTuiAmbientState {
         [string] $Title,
 
         [Parameter()]
-        [int] $LeftWidth = 42,
+        [ValidateSet('Auto', 'Full', 'Compact')]
+        [string] $Layout = 'Auto',
 
         [Parameter()]
-        [int] $RightLineLimit = 18,
+        [int] $LeftWidth = 0,
+
+        [Parameter()]
+        [int] $RightLineLimit = 0,
 
         [Parameter()]
         [AllowNull()]
         [object] $Theme
     )
 
-    $consoleSize = Get-DotfilesTuiConsoleSize
-    $frameHeight = 0
-
-    foreach ($name in @($FrameSet.Names)) {
-        $frameHeight = [Math]::Max($frameHeight, @($FrameSet.Frames[$name]).Count)
-    }
-
-    $renderHeight = [Math]::Min($consoleSize.Height - 2, [Math]::Max([Math]::Max(18, $frameHeight + 5), $RightLineLimit + 4))
-    $rightWidth = [Math]::Max(40, $consoleSize.Width - $LeftWidth - 5)
+    $layoutSpec = Resolve-DotfilesTuiLayout `
+        -FrameSet $FrameSet `
+        -Layout $Layout `
+        -Kind 'Ambient' `
+        -LeftWidth $LeftWidth `
+        -LineLimit $RightLineLimit
 
     return [pscustomobject]@{
         FrameSet       = $FrameSet
         Title          = $Title
-        LeftWidth      = $LeftWidth
-        RightWidth     = $rightWidth
-        RenderHeight   = $renderHeight
-        RightLineLimit = $RightLineLimit
+        Layout         = $layoutSpec.Name
+        LeftWidth      = $layoutSpec.LeftWidth
+        RightWidth     = $layoutSpec.RightWidth
+        RenderHeight   = $layoutSpec.RenderHeight
+        RightLineLimit = $layoutSpec.LineLimit
         LoopFrames     = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex      = 0
         PulseIndex     = 0
