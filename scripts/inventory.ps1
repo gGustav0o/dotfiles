@@ -40,8 +40,10 @@ Set-StrictMode -Version Latest
 $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
+$progressLibrary = Join-Path $scriptRoot 'lib\progress.ps1'
 
 . $extensionsLibrary
+. $progressLibrary
 
 $catalog = Get-DotfilesExtensionCatalog -RepositoryRoot $repoRoot
 $selection = Resolve-DotfilesExtensionSelection `
@@ -54,7 +56,13 @@ $inventory = @(Get-DotfilesExtensionInventory -Catalog $catalog -Selection $sele
 
 Write-Host ''
 Write-Host "Extension inventory ($($selection.Profile))"
-$inventory | Format-Table -AutoSize Id, Name, Kind, Role, Status, Source, Detail
+Write-DotfilesResultTable `
+    -Results $inventory `
+    -Columns Id, Name, Kind, Role, Status, Source, Detail `
+    -StatusForegroundColors @{
+        missing            = [System.ConsoleColor]::Red
+        'optional-missing' = [System.ConsoleColor]::DarkYellow
+    }
 
 $missingRequired = @($inventory | Where-Object { $_.Status -eq 'missing' })
 

@@ -80,10 +80,12 @@ $repoRoot = Split-Path -Parent $scriptRoot
 $linksLibrary = Join-Path $scriptRoot 'lib\links.ps1'
 $pathsLibrary = Join-Path $scriptRoot 'lib\paths.ps1'
 $extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
+$progressLibrary = Join-Path $scriptRoot 'lib\progress.ps1'
 
 . $linksLibrary
 . $pathsLibrary
 . $extensionsLibrary
+. $progressLibrary
 
 function New-InstallResult {
     [CmdletBinding()]
@@ -479,11 +481,25 @@ else {
 
 Write-Host ''
 Write-Host "Dependency check ($($extensionSelection.Profile))"
-$dependencyResults | Format-Table -AutoSize Name, Status, Detail
+Write-DotfilesResultTable `
+    -Results @($dependencyResults.ToArray()) `
+    -Columns Name, Status, Detail `
+    -StatusForegroundColors @{
+        missing            = [System.ConsoleColor]::Red
+        'optional-missing' = [System.ConsoleColor]::DarkYellow
+    }
 
 Write-Host ''
 Write-Host 'Install results'
-$installResults | Format-Table -AutoSize Name, Status, Target, Detail
+Write-DotfilesResultTable `
+    -Results @($installResults.ToArray()) `
+    -Columns Name, Status, Target, Detail `
+    -StatusForegroundColors @{
+        conflict         = [System.ConsoleColor]::Red
+        error            = [System.ConsoleColor]::Red
+        'missing-source' = [System.ConsoleColor]::Red
+        'invalid-source' = [System.ConsoleColor]::Red
+    }
 
 $missingRequired = @($dependencyResults | Where-Object { $_.Status -eq 'missing' })
 $blockingInstallResults = @($installResults | Where-Object { $_.Status -in @('conflict', 'error') })

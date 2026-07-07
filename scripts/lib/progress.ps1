@@ -259,11 +259,24 @@ function Write-DotfilesResultTable {
         [System.ConsoleColor] $ErrorForegroundColor = [System.ConsoleColor]::Red,
 
         [Parameter()]
+        [hashtable] $StatusForegroundColors = @{},
+
+        [Parameter()]
         [int] $MaxWidth = (Get-DotfilesResultTableMaxWidth)
     )
 
     if ($Columns.Count -eq 0) {
         return
+    }
+
+    $foregroundColors = @{}
+
+    foreach ($status in $ErrorStatuses) {
+        $foregroundColors[$status] = $ErrorForegroundColor
+    }
+
+    foreach ($status in $StatusForegroundColors.Keys) {
+        $foregroundColors[$status] = $StatusForegroundColors[$status]
     }
 
     $rows = @(
@@ -390,8 +403,8 @@ function Write-DotfilesResultTable {
             ''
         }
 
-        if ($status -in $ErrorStatuses) {
-            Write-Host $line -ForegroundColor $ErrorForegroundColor
+        if ($foregroundColors.ContainsKey($status)) {
+            Write-Host $line -ForegroundColor $foregroundColors[$status]
         }
         else {
             Write-Host $line

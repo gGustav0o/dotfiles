@@ -459,12 +459,28 @@ function Invoke-DotfilesExternalCommand {
     )
 
     if ($OutputMode -eq 'Inherit') {
-        & $FilePath @ArgumentList
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+        $startInfo.FileName = $FilePath
+        $startInfo.UseShellExecute = $false
+        $startInfo.RedirectStandardOutput = $false
+        $startInfo.RedirectStandardError = $false
+        $startInfo.CreateNoWindow = $false
 
-        return [pscustomobject]@{
-            ExitCode   = $LASTEXITCODE
-            StdOutTail = @()
-            StdErrTail = @()
+        foreach ($argument in $ArgumentList) {
+            [void] $startInfo.ArgumentList.Add($argument)
+        }
+
+        $process = [System.Diagnostics.Process]::new()
+        $process.StartInfo = $startInfo
+
+        try {
+            [void] $process.Start()
+            $process.WaitForExit()
+
+            return New-DotfilesExternalCommandResult -ExitCode $process.ExitCode -TailLineLimit $TailLineLimit
+        }
+        finally {
+            $process.Dispose()
         }
     }
 

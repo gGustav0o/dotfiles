@@ -181,24 +181,29 @@ try {
     foreach ($id in $selection.SelectedIds) {
         $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
 
-        if ($resolvedOutputMode -eq 'Tui') {
-            $operationOutput = Invoke-DotfilesTuiStepOperation `
-                -State $tuiState `
-                -Extension $extension `
-                -Action 'checking' `
-                -Operation $installOperation `
-                -ArgumentList @($extensionsLibrary, $repoRoot, $extension.id, $commandOutputMode, [bool] $WhatIfPreference)
+        try {
+            if ($resolvedOutputMode -eq 'Tui') {
+                $operationOutput = Invoke-DotfilesTuiStepOperation `
+                    -State $tuiState `
+                    -Extension $extension `
+                    -Action 'checking' `
+                    -Operation $installOperation `
+                    -ArgumentList @($extensionsLibrary, $repoRoot, $extension.id, $commandOutputMode, [bool] $WhatIfPreference)
 
-            $result = Resolve-DotfilesBootstrapTuiOperationResult -Output $operationOutput -Extension $extension
+                $result = Resolve-DotfilesBootstrapTuiOperationResult -Output $operationOutput -Extension $extension
+            }
+            else {
+                Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+
+                $result = Install-DotfilesExtension `
+                    -Catalog $catalog `
+                    -Extension $extension `
+                    -CommandOutputMode $commandOutputMode `
+                    -WhatIf:$WhatIfPreference
+            }
         }
-        else {
-            Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
-
-            $result = Install-DotfilesExtension `
-                -Catalog $catalog `
-                -Extension $extension `
-                -CommandOutputMode $commandOutputMode `
-                -WhatIf:$WhatIfPreference
+        catch {
+            $result = New-DotfilesExtensionResult -Extension $extension -Status 'error' -Detail $_.Exception.Message
         }
 
         $results.Add($result)
