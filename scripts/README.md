@@ -219,6 +219,7 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
 | --- | --- |
 | `rg` | Быстрый поиск, используется helper-функциями профиля. |
 | `eza` | Улучшенные `ls`/`ll`/`la` aliases. |
+| `nano` | Fallback-редактор для `edit-profile` и `edit-wezterm`, если `$env:EDITOR` и `$env:VISUAL` не заданы. На Windows после него используется `notepad`. |
 | `PSReadLine` | История, completion, readline-настройки. |
 | `Terminal-Icons` | Иконки файлов и директорий в shell output. |
 

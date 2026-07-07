@@ -351,6 +351,7 @@ $dependencyResults.Add((Test-InstallCommand -Name 'wezterm' -Required))
 $dependencyResults.Add((Test-InstallCommand -Name 'oh-my-posh' -Required))
 $dependencyResults.Add((Test-InstallCommand -Name 'rg'))
 $dependencyResults.Add((Test-InstallCommand -Name 'eza'))
+$dependencyResults.Add((Test-InstallCommand -Name 'nano'))
 $dependencyResults.Add((Test-InstallModule -Name 'PSReadLine'))
 $dependencyResults.Add((Test-InstallModule -Name 'Terminal-Icons'))
 
