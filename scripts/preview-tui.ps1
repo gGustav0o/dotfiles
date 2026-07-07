@@ -153,6 +153,8 @@ $previewOperation = {
     }
 }
 
+Hide-DotfilesTuiCursor
+
 try {
     foreach ($event in $events) {
         $operationOutput = Invoke-DotfilesTuiStepOperation `
@@ -179,5 +181,6 @@ try {
     }
 }
 finally {
+    Show-DotfilesTuiCursor
     Write-Host ''
 }

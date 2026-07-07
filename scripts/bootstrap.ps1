@@ -173,66 +173,77 @@ $installOperation = {
     }
 }
 
-foreach ($id in $selection.SelectedIds) {
-    $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
-
-    if ($resolvedOutputMode -eq 'Tui') {
-        $operationOutput = Invoke-DotfilesTuiStepOperation `
-            -State $tuiState `
-            -Extension $extension `
-            -Action 'checking' `
-            -Operation $installOperation `
-            -ArgumentList @($extensionsLibrary, $repoRoot, $extension.id, $commandOutputMode, [bool] $WhatIfPreference)
-
-        $result = Resolve-DotfilesBootstrapTuiOperationResult -Output $operationOutput -Extension $extension
-    }
-    else {
-        Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
-
-        $result = Install-DotfilesExtension `
-            -Catalog $catalog `
-            -Extension $extension `
-            -CommandOutputMode $commandOutputMode `
-            -WhatIf:$WhatIfPreference
-    }
-
-    $results.Add($result)
-
-    if ($resolvedOutputMode -eq 'Tui') {
-        Complete-DotfilesTuiStep -State $tuiState -Result $result
-    }
-    else {
-        Write-DotfilesProgressStepResult -State $progressState -Result $result
-    }
+if ($resolvedOutputMode -eq 'Tui') {
+    Hide-DotfilesTuiCursor
 }
 
-foreach ($id in $selection.DisabledIds) {
-    $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
+try {
+    foreach ($id in $selection.SelectedIds) {
+        $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
 
-    if ($resolvedOutputMode -eq 'Tui') {
-        Start-DotfilesTuiStep -State $tuiState -Extension $extension -Action 'disabled by selection'
+        if ($resolvedOutputMode -eq 'Tui') {
+            $operationOutput = Invoke-DotfilesTuiStepOperation `
+                -State $tuiState `
+                -Extension $extension `
+                -Action 'checking' `
+                -Operation $installOperation `
+                -ArgumentList @($extensionsLibrary, $repoRoot, $extension.id, $commandOutputMode, [bool] $WhatIfPreference)
+
+            $result = Resolve-DotfilesBootstrapTuiOperationResult -Output $operationOutput -Extension $extension
+        }
+        else {
+            Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'checking'
+
+            $result = Install-DotfilesExtension `
+                -Catalog $catalog `
+                -Extension $extension `
+                -CommandOutputMode $commandOutputMode `
+                -WhatIf:$WhatIfPreference
+        }
+
+        $results.Add($result)
+
+        if ($resolvedOutputMode -eq 'Tui') {
+            Complete-DotfilesTuiStep -State $tuiState -Result $result
+        }
+        else {
+            Write-DotfilesProgressStepResult -State $progressState -Result $result
+        }
+    }
+
+    foreach ($id in $selection.DisabledIds) {
+        $extension = Get-DotfilesExtensionById -Catalog $catalog -Id $id
+
+        if ($resolvedOutputMode -eq 'Tui') {
+            Start-DotfilesTuiStep -State $tuiState -Extension $extension -Action 'disabled by selection'
+        }
+        else {
+            Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'disabled by selection'
+        }
+
+        $result = New-DotfilesExtensionResult -Extension $extension -Status 'disabled' -Detail 'Disabled by selection.'
+        $results.Add($result)
+
+        if ($resolvedOutputMode -eq 'Tui') {
+            Complete-DotfilesTuiStep -State $tuiState -Result $result
+        }
+        else {
+            Write-DotfilesProgressStepResult -State $progressState -Result $result
+        }
+    }
+
+    if ($resolvedOutputMode -eq 'Plain') {
+        Complete-DotfilesProgress -State $progressState
+        Write-DotfilesProgressSummary -Results @($results.ToArray()) -Title 'Bootstrap summary'
     }
     else {
-        Write-DotfilesProgressStepStart -State $progressState -Id $extension.id -Name $extension.name -Action 'disabled by selection'
+        Complete-DotfilesTui -State $tuiState
     }
-
-    $result = New-DotfilesExtensionResult -Extension $extension -Status 'disabled' -Detail 'Disabled by selection.'
-    $results.Add($result)
-
+}
+finally {
     if ($resolvedOutputMode -eq 'Tui') {
-        Complete-DotfilesTuiStep -State $tuiState -Result $result
+        Show-DotfilesTuiCursor
     }
-    else {
-        Write-DotfilesProgressStepResult -State $progressState -Result $result
-    }
-}
-
-if ($resolvedOutputMode -eq 'Plain') {
-    Complete-DotfilesProgress -State $progressState
-    Write-DotfilesProgressSummary -Results @($results.ToArray()) -Title 'Bootstrap summary'
-}
-else {
-    Complete-DotfilesTui -State $tuiState
 }
 
 Write-Host ''

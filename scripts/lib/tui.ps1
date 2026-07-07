@@ -221,6 +221,40 @@ function Format-DotfilesTuiStyledText {
     return "$ansi$Text$escape[0m"
 }
 
+function Hide-DotfilesTuiCursor {
+    [CmdletBinding()]
+    param()
+
+    try {
+        if ([Console]::IsOutputRedirected) {
+            return
+        }
+
+        $escape = [char] 27
+        Write-Host -NoNewline ('{0}[?25l' -f $escape)
+    }
+    catch {
+        return
+    }
+}
+
+function Show-DotfilesTuiCursor {
+    [CmdletBinding()]
+    param()
+
+    try {
+        if ([Console]::IsOutputRedirected) {
+            return
+        }
+
+        $escape = [char] 27
+        Write-Host -NoNewline ('{0}[?25h' -f $escape)
+    }
+    catch {
+        return
+    }
+}
+
 function Get-DotfilesTuiFrameStyle {
     [CmdletBinding()]
     param(
@@ -238,11 +272,62 @@ function Get-DotfilesTuiFrameStyle {
     $framePulse = if ($null -eq $framePulseValue) { @() } else { @($framePulseValue) }
 
     if ($framePulse.Count -gt 0) {
-        $index = [Math]::Max(0, ($State.LoopIndex - 1) % $framePulse.Count)
+        $pulseIndexValue = Get-DotfilesTuiObjectProperty -Object $State -Name 'PulseIndex'
+        $pulseIndex = if ($null -eq $pulseIndexValue) { $State.LoopIndex } else { [int] $pulseIndexValue }
+        $index = if ($pulseIndex -le 0) { 0 } else { ($pulseIndex - 1) % $framePulse.Count }
         return New-DotfilesTuiTextStyle -Foreground $framePulse[$index]
     }
 
     return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Frame'
+}
+
+function Step-DotfilesTuiFramePulse {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State
+    )
+
+    $pulseIndex = Get-DotfilesTuiObjectProperty -Object $State -Name 'PulseIndex'
+
+    if ($null -eq $pulseIndex) {
+        return
+    }
+
+    $State.PulseIndex = [int] $pulseIndex + 1
+}
+
+function Get-DotfilesTuiFrameLineStyle {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $State,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $FrameName = '',
+
+        [Parameter(Mandatory = $true)]
+        [int] $FrameIndex
+    )
+
+    $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
+
+    if ($null -eq $theme) {
+        return $null
+    }
+
+    if ($FrameIndex -ge 10 -and $FrameIndex -le 13) {
+        if ($FrameName -eq 'success') {
+            return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Success'
+        }
+
+        if ($FrameName -eq 'failed') {
+            return Get-DotfilesTuiObjectProperty -Object $theme -Name 'Failed'
+        }
+    }
+
+    return Get-DotfilesTuiFrameStyle -State $State
 }
 
 function Get-DotfilesTuiAmbientRightStyle {
@@ -290,6 +375,8 @@ function New-DotfilesTuiObsidianRitualTheme {
     $cyan = New-DotfilesTuiTextStyle -Foreground '#73f4e2'
     $seal = New-DotfilesTuiTextStyle -Foreground '#8fbcff'
     $ember = New-DotfilesTuiTextStyle -Foreground '#ff9f43'
+    $success = New-DotfilesTuiTextStyle -Foreground '#9be66f' -Bold
+    $failed = New-DotfilesTuiTextStyle -Foreground '#ff6b86' -Bold
 
     return [pscustomobject]@{
         FramePulse   = @(
@@ -311,6 +398,8 @@ function New-DotfilesTuiObsidianRitualTheme {
         Cyan         = $cyan
         Seal         = $seal
         Ember        = $ember
+        Success      = $success
+        Failed       = $failed
         GetRightStyle = {
             param(
                 [string] $Line,
@@ -501,6 +590,7 @@ function New-DotfilesTuiState {
         LogLimit     = $LogLimit
         LoopFrames   = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex    = 0
+        PulseIndex   = 0
         HasRendered  = $false
         CurrentId    = ''
         CurrentName  = ''
@@ -579,6 +669,7 @@ function Render-DotfilesTui {
     $height = $State.RenderHeight
     $frameTop = [Math]::Max(0, [Math]::Floor(($height - $frame.Count) / 2))
     $escape = [char] 27
+    Step-DotfilesTuiFramePulse -State $State
 
     $summary = @(
         @($State.Results.ToArray()) |
@@ -633,7 +724,7 @@ function Render-DotfilesTui {
 
         $left = Format-DotfilesTuiLine -Text $leftText -Width $leftWidth
         $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
-        $frameStyle = Get-DotfilesTuiFrameStyle -State $State
+        $frameStyle = Get-DotfilesTuiFrameLineStyle -State $State -FrameName $FrameName -FrameIndex $frameIndex
         $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
         $dividerStyle = Get-DotfilesTuiObjectProperty -Object $theme -Name 'Divider'
         $rightStyle = Get-DotfilesTuiAmbientRightStyle -State $State -Line $rightText -Row $row
@@ -685,6 +776,7 @@ function New-DotfilesTuiAmbientState {
         RightLineLimit = $RightLineLimit
         LoopFrames     = Get-DotfilesTuiLoopFrameNames -FrameSet $FrameSet
         LoopIndex      = 0
+        PulseIndex     = 0
         HasRendered    = $false
         Theme          = $Theme
     }
@@ -713,6 +805,7 @@ function Render-DotfilesTuiAmbient {
     $height = $State.RenderHeight
     $frameTop = [Math]::Max(0, [Math]::Floor(($height - $frame.Count) / 2))
     $escape = [char] 27
+    Step-DotfilesTuiFramePulse -State $State
     $rightPanel = New-Object System.Collections.Generic.List[string]
 
     $rightPanel.Add($State.Title)
@@ -737,7 +830,7 @@ function Render-DotfilesTuiAmbient {
 
         $left = Format-DotfilesTuiLine -Text $leftText -Width $leftWidth
         $right = Format-DotfilesTuiLine -Text $rightText -Width $rightWidth
-        $frameStyle = Get-DotfilesTuiFrameStyle -State $State
+        $frameStyle = Get-DotfilesTuiFrameLineStyle -State $State -FrameName $FrameName -FrameIndex $frameIndex
         $theme = Get-DotfilesTuiObjectProperty -Object $State -Name 'Theme'
         $dividerStyle = Get-DotfilesTuiObjectProperty -Object $theme -Name 'Divider'
         $rightStyle = Get-DotfilesTuiAmbientRightStyle -State $State -Line $rightText -Row $row
