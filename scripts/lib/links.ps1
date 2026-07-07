@@ -317,6 +317,8 @@ function New-DotfilesLink {
 
     New-DotfilesParentDirectory -Path $targetFull -WhatIf:$WhatIfPreference
 
+    $created = $false
+
     if ($PSCmdlet.ShouldProcess($targetFull, "Create link to $sourceFull")) {
         if ($Kind -eq 'Directory' -and $env:OS -eq 'Windows_NT') {
             New-Item -ItemType Junction -Path $targetFull -Target $sourceFull | Out-Null
@@ -324,7 +326,11 @@ function New-DotfilesLink {
         else {
             New-Item -ItemType SymbolicLink -Path $targetFull -Target $sourceFull | Out-Null
         }
+
+        $created = $true
     }
 
-    return New-DotfilesLinkResult -Name $Name -Status 'linked' -Source $sourceFull -Target $targetFull -Detail $detail
+    $status = if ($created) { 'linked' } elseif ($WhatIfPreference) { 'would-link' } else { 'skipped' }
+
+    return New-DotfilesLinkResult -Name $Name -Status $status -Source $sourceFull -Target $targetFull -Detail $detail
 }

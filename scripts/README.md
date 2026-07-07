@@ -232,11 +232,12 @@ pwsh -NoLogo -NoProfile -File scripts\install.ps1 -ReplacePowerShellProfile
 
 | Статус | Значение |
 | --- | --- |
-| `linked` | Ссылка создана или была бы создана в режиме `-WhatIf`. |
+| `linked` | Ссылка создана. |
+| `would-link` | Ссылка была бы создана в режиме `-WhatIf`. |
 | `exists` | Цель уже находится в нужном состоянии. |
 | `created` | Создан новый PowerShell profile loader file. |
 | `updated` | Loader block добавлен или обновлен. |
-| `skipped` | Операция пропущена явно, например через `-SkipPowerShellProfile`. |
+| `skipped` | Операция пропущена явно, например через `-SkipPowerShellProfile`, или отменена через `ShouldProcess`. |
 | `conflict` | Цель существует и не указывает на этот репозиторий. |
 | `missing-source` | Ожидаемый source path в репозитории отсутствует. |
 | `invalid-source` | Source существует, но имеет неправильный тип: файл вместо директории или наоборот. |
@@ -452,6 +453,8 @@ Link creation:
 Для file links и не-Windows окружений используется symbolic link.
 
 Если target уже указывает на source, функция возвращает `exists`.
+
+В режиме `-WhatIf`, если ссылка ещё не существует и была бы создана, функция возвращает `would-link`.
 
 Если target существует, но не указывает на source:
 
