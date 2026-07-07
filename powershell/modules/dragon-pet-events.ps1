@@ -212,12 +212,16 @@ function Invoke-DragonPetPromptHook {
     }
 }
 
-if (-not $script:DragonPetPromptWrapped) {
-    $script:DragonPetOriginalPrompt = (Get-Command prompt -ErrorAction SilentlyContinue).ScriptBlock
-    $script:DragonPetPromptWrapped = $true
+function Test-DragonPetPromptWrapper {
+    param(
+        [AllowNull()]
+        [scriptblock] $ScriptBlock
+    )
+
+    return $null -ne $ScriptBlock -and $ScriptBlock.ToString() -match '\bInvoke-DragonPetPrompt\b'
 }
 
-function global:prompt {
+function Invoke-DragonPetPrompt {
     $dragonPetLastSuccess = $?
     $dragonPetLastExitCode = $LASTEXITCODE
 
@@ -228,12 +232,39 @@ function global:prompt {
         Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
     }
 
-    if ($null -ne $script:DragonPetOriginalPrompt) {
-        & $script:DragonPetOriginalPrompt
+    if ($null -ne $script:DragonPetPromptDelegate) {
+        try {
+            & $script:DragonPetPromptDelegate
+            return
+        }
+        catch {
+            Write-DotfilesDebug -Component 'dragon-pet' -Message "Prompt delegate failed: $($_.Exception.Message)"
+        }
+    }
+
+    "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+}
+
+function Set-DragonPetPromptWrapper {
+    $currentPromptCommand = Get-Command prompt -ErrorAction SilentlyContinue
+    $currentPrompt = if ($null -eq $currentPromptCommand) {
+        $null
     }
     else {
-        "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+        $currentPromptCommand.ScriptBlock
     }
+
+    if (-not (Test-DragonPetPromptWrapper -ScriptBlock $currentPrompt)) {
+        $script:DragonPetPromptDelegate = $currentPrompt
+    }
+
+    function global:prompt {
+        Invoke-DragonPetPrompt
+    }
+}
+
+Invoke-DotfilesOptional -Component 'dragon-pet' -Script {
+    Set-DragonPetPromptWrapper
 }
 
 # <<< dragon-pet-wezterm <<<
