@@ -129,102 +129,56 @@ function Get-ProfileModuleReferences {
     return $references
 }
 
-function Add-CpuTemperatureNodeValue {
+function Invoke-CpuTemperatureProbe {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        $Node,
-
-        [AllowEmptyString()]
-        [string] $Path,
-
-        [AllowEmptyCollection()]
-        [System.Collections.Generic.List[double]] $Values
+        [string] $ProbeScript
     )
 
-    $name = [string] $Node.Text
-    $nextPath = if ([string]::IsNullOrWhiteSpace($Path)) { $name } else { "$Path/$name" }
-    $valueText = [string] $Node.Value
-    $sensorIdProperty = $Node.PSObject.Properties['SensorId']
-    $sensorId = if ($null -eq $sensorIdProperty) { '' } else { [string] $sensorIdProperty.Value }
-
-    $temperatureMatch = [regex]::Match($valueText, '([-+]?\d+(?:[\.,]\d+)?)\s*°?\s*C')
-    $isCpuSensor = $sensorId -match '/(?:amd|intel)?cpu/' -or (
-        $nextPath -match 'CPU|Tctl|Tdie|Ryzen|Intel' -and
-        $nextPath -notmatch 'GPU|NVIDIA|Radeon|GeForce'
-    )
-
-    if ($temperatureMatch.Success -and $isCpuSensor) {
-        $Values.Add([double]::Parse($temperatureMatch.Groups[1].Value.Replace(',', '.'), [System.Globalization.CultureInfo]::InvariantCulture))
-    }
-
-    foreach ($child in @($Node.Children)) {
-        if ($null -ne $child) {
-            Add-CpuTemperatureNodeValue -Node $child -Path $nextPath -Values $Values
-        }
-    }
-}
-
-function Get-CpuTemperatureSample {
-    [CmdletBinding()]
-    param()
-
-    $values = [System.Collections.Generic.List[double]]::new()
-
-    foreach ($namespace in @('root\LibreHardwareMonitor', 'root\OpenHardwareMonitor')) {
-        try {
-            Get-CimInstance -Namespace $namespace -ClassName Sensor -ErrorAction Stop |
-                Where-Object {
-                    $_.SensorType -eq 'Temperature' -and
-                    ($_.Name -match 'CPU|Package|Core|Tctl|Tdie' -or $_.Identifier -match '/cpu') -and
-                    $null -ne $_.Value
-                } |
-                ForEach-Object { $values.Add([double] $_.Value) }
-        }
-        catch {
-        }
-    }
-
-    if ($values.Count -eq 0) {
-        try {
-            $data = Invoke-RestMethod -Uri 'http://127.0.0.1:8085/data.json' -TimeoutSec 2 -ErrorAction Stop
-            Add-CpuTemperatureNodeValue -Node $data -Path '' -Values $values
-        }
-        catch {
-        }
-    }
-
-    if ($values.Count -eq 0) {
-        try {
-            Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop |
-                Where-Object { $null -ne $_.CurrentTemperature } |
-                ForEach-Object { $values.Add(($_.CurrentTemperature - 2732) / 10) }
-        }
-        catch {
-        }
-    }
-
-    $filteredValues = @($values | Where-Object { $_ -gt 0 -and $_ -lt 130 })
-
-    if ($filteredValues.Count -eq 0) {
+    if (-not (Test-Path -LiteralPath $ProbeScript)) {
         return $null
     }
 
-    return [math]::Round(($filteredValues | Measure-Object -Average).Average)
+    $runner = Get-Command pwsh -ErrorAction SilentlyContinue
+
+    if ($null -eq $runner) {
+        $runner = Get-Command powershell.exe -ErrorAction SilentlyContinue
+    }
+
+    if ($null -eq $runner) {
+        return $null
+    }
+
+    $output = & $runner.Source -NoLogo -NoProfile -NonInteractive -File $ProbeScript 2>$null
+
+    if ($LASTEXITCODE -ne 0) {
+        return $null
+    }
+
+    $rawValue = ($output | Select-Object -First 1)
+    $temperature = 0
+
+    if (-not [int]::TryParse([string] $rawValue, [ref] $temperature)) {
+        return $null
+    }
+
+    if ($temperature -le 0 -or $temperature -ge 130) {
+        return $null
+    }
+
+    return $temperature
 }
 
 function Test-CpuTemperatureSensor {
     [CmdletBinding()]
     param()
 
-    if (-not $IsWindows) {
-        return New-CheckResult -Name 'CPU temperature sensor' -Status 'warn' -Detail 'Sensor availability check is currently implemented for Windows only.'
-    }
-
-    $temperature = Get-CpuTemperatureSample
+    $probeScript = Join-Path $scriptRoot 'runtime\get-cpu-temperature.ps1'
+    $temperature = Invoke-CpuTemperatureProbe -ProbeScript $probeScript
 
     if ($null -eq $temperature) {
-        return New-CheckResult -Name 'CPU temperature sensor' -Status 'warn' -Detail 'No supported CPU temperature provider found. Start LibreHardwareMonitor/OpenHardwareMonitor with WMI enabled, enable LibreHardwareMonitor Remote Web Server on port 8085, or expose MSAcpi_ThermalZoneTemperature.'
+        return New-CheckResult -Name 'CPU temperature sensor' -Status 'warn' -Detail 'No supported CPU temperature provider found. On Windows, start LibreHardwareMonitor/OpenHardwareMonitor with WMI enabled, enable LibreHardwareMonitor Remote Web Server on port 8085, or expose MSAcpi_ThermalZoneTemperature.'
     }
 
     return New-CheckResult -Name 'CPU temperature sensor' -Status 'pass' -Detail "Current CPU temperature sample: ${temperature}C"

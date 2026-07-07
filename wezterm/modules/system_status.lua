@@ -1,5 +1,7 @@
 local wezterm = require 'wezterm'
 
+local paths = require 'modules.paths'
+
 local M = {}
 
 local colors = {
@@ -16,108 +18,6 @@ local cpu_temperature_cache = {
 }
 
 local cpu_temperature_cache_seconds = 30
-
-local windows_cpu_temperature_script = [=[
-function Add-TemperatureNodeValue {
-    param(
-        [Parameter(Mandatory = $true)]
-        $Node,
-
-        [AllowEmptyString()]
-        [string] $Path,
-
-        [AllowEmptyCollection()]
-        [System.Collections.Generic.List[double]] $Values
-    )
-
-    $name = [string] $Node.Text
-    $nextPath = if ([string]::IsNullOrWhiteSpace($Path)) { $name } else { "$Path/$name" }
-    $valueText = [string] $Node.Value
-    $sensorIdProperty = $Node.PSObject.Properties['SensorId']
-    $sensorId = if ($null -eq $sensorIdProperty) { '' } else { [string] $sensorIdProperty.Value }
-
-    $temperatureMatch = [regex]::Match($valueText, '([-+]?\d+(?:[\.,]\d+)?)\s*°?\s*C')
-    $isCpuSensor = $sensorId -match '/(?:amd|intel)?cpu/' -or (
-        $nextPath -match 'CPU|Tctl|Tdie|Ryzen|Intel' -and
-        $nextPath -notmatch 'GPU|NVIDIA|Radeon|GeForce'
-    )
-
-    if ($temperatureMatch.Success -and $isCpuSensor) {
-        $Values.Add([double]::Parse($temperatureMatch.Groups[1].Value.Replace(',', '.'), [System.Globalization.CultureInfo]::InvariantCulture))
-    }
-
-    foreach ($child in @($Node.Children)) {
-        if ($null -ne $child) {
-            Add-TemperatureNodeValue -Node $child -Path $nextPath -Values $Values
-        }
-    }
-}
-
-$values = [System.Collections.Generic.List[double]]::new()
-
-foreach ($namespace in @('root\LibreHardwareMonitor', 'root\OpenHardwareMonitor')) {
-    try {
-        Get-CimInstance -Namespace $namespace -ClassName Sensor -ErrorAction Stop |
-            Where-Object {
-                $_.SensorType -eq 'Temperature' -and
-                ($_.Name -match 'CPU|Package|Core|Tctl|Tdie' -or $_.Identifier -match '/cpu') -and
-                $null -ne $_.Value
-            } |
-            ForEach-Object { $values.Add([double] $_.Value) }
-    }
-    catch {
-    }
-}
-
-if ($values.Count -eq 0) {
-    try {
-        $data = Invoke-RestMethod -Uri 'http://127.0.0.1:8085/data.json' -TimeoutSec 2 -ErrorAction Stop
-        Add-TemperatureNodeValue -Node $data -Path '' -Values $values
-    }
-    catch {
-    }
-}
-
-if ($values.Count -eq 0) {
-    try {
-        Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop |
-            Where-Object { $null -ne $_.CurrentTemperature } |
-            ForEach-Object { $values.Add(($_.CurrentTemperature - 2732) / 10) }
-    }
-    catch {
-    }
-}
-
-$filteredValues = @($values | Where-Object { $_ -gt 0 -and $_ -lt 130 })
-
-if ($filteredValues.Count -gt 0) {
-    [math]::Round(($filteredValues | Measure-Object -Average).Average)
-}
-]=]
-
-local linux_cpu_temperature_script = [[
-for type_file in /sys/class/thermal/thermal_zone*/type; do
-  [ -r "$type_file" ] || continue
-  zone_dir="${type_file%/type}"
-  temp_file="$zone_dir/temp"
-  [ -r "$temp_file" ] || continue
-  zone_type=$(cat "$type_file")
-
-  case "$zone_type" in
-    *x86_pkg_temp*|*coretemp*|*k10temp*|*cpu*|*CPU*)
-      value=$(cat "$temp_file")
-      case "$value" in ''|*[!0-9]*) continue ;; esac
-      if [ "$value" -gt 1000 ]; then
-        value=$((value / 1000))
-      fi
-      if [ "$value" -gt 0 ] && [ "$value" -lt 130 ]; then
-        echo "$value"
-        exit 0
-      fi
-      ;;
-  esac
-done
-]]
 
 local function render_text_segment(text, color)
   return {
@@ -152,10 +52,10 @@ local function run_child_process(command)
   return stdout
 end
 
-local function read_windows_cpu_temperature()
+local function read_cpu_temperature()
   local commands = {
-    { 'pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', windows_cpu_temperature_script },
-    { 'powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', windows_cpu_temperature_script },
+    { 'pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-File', paths.cpu_temperature_probe },
+    { 'powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-File', paths.cpu_temperature_probe },
   }
 
   for _, command in ipairs(commands) do
@@ -164,24 +64,6 @@ local function read_windows_cpu_temperature()
     if value ~= nil then
       return value
     end
-  end
-
-  return nil
-end
-
-local function read_linux_cpu_temperature()
-  return parse_temperature(run_child_process({ 'sh', '-lc', linux_cpu_temperature_script }))
-end
-
-local function read_cpu_temperature()
-  local target = wezterm.target_triple or ''
-
-  if target:find('windows', 1, true) then
-    return read_windows_cpu_temperature()
-  end
-
-  if target:find('linux', 1, true) then
-    return read_linux_cpu_temperature()
   end
 
   return nil

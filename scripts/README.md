@@ -2,11 +2,12 @@
 
 Эта директория содержит операционные скрипты для установки и обслуживания terminal dotfiles из репозитория.
 
-Сейчас есть три скриптовых артефакта:
+Сейчас есть четыре скриптовых артефакта:
 
 - `install.ps1` - публичная точка входа установщика.
 - `check.ps1` - read-only проверка репозитория, конфигов и install-state.
 - `lib/links.ps1` - внутренняя библиотека для безопасной работы со ссылками, директориями и backup-файлами.
+- `runtime/get-cpu-temperature.ps1` - read-only probe температуры CPU для `check.ps1` и WezTerm statusline.
 
 Установщик не ставит внешние программы. Он проверяет наличие зависимостей, создает live-ссылки на репозиторий и добавляет managed loader в текущий PowerShell profile.
 
@@ -330,7 +331,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `PowerShell profile modules` | Все module references из `powershell\Microsoft.PowerShell_profile.ps1` существуют. |
 | `Active PowerShell profile` | Активный `$PROFILE.CurrentUserCurrentHost` содержит managed loader на профиль из репозитория и предупреждает о старом unmanaged `Set-PSReadLineOption` вне loader block. |
 | `WezTerm config` | `wezterm --config-file wezterm\wezterm.lua show-keys --lua` завершается успешно. |
-| `CPU temperature sensor` | Для statusline доступен CPU temperature provider. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. |
+| `CPU temperature sensor` | Для statusline доступен CPU temperature provider через общий probe `scripts\runtime\get-cpu-temperature.ps1`. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. На Linux проверяются CPU thermal zones из `/sys/class/thermal`. |
 | `Oh My Posh JSON` | Theme JSON читается через `ConvertFrom-Json`. |
 | `Oh My Posh config` | `oh-my-posh config export` принимает theme config. |
 | `Repository media asset` | Ожидаемый asset `media\terminal-themes\nagatoro_dark.png` существует. |
@@ -500,6 +501,23 @@ Link result shape:
     Detail = 'Already linked.'
 }
 ```
+
+## runtime/get-cpu-temperature.ps1
+
+`runtime/get-cpu-temperature.ps1` - единый read-only источник CPU temperature sample для проверок и WezTerm statusline.
+
+CLI contract:
+
+```powershell
+pwsh -NoLogo -NoProfile -NonInteractive -File scripts\runtime\get-cpu-temperature.ps1
+```
+
+Правила:
+
+- stdout содержит только одно округленное значение Celsius, например `72`;
+- если sensor provider недоступен, stdout остается пустым, а exit code равен `1`;
+- diagnostic details доступны через `-Verbose`;
+- скрипт не загружает пользовательский PowerShell profile.
 
 ## Будущие Скрипты
 

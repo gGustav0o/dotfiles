@@ -40,7 +40,9 @@ end
 
 M.wezterm = normalize_separators(wezterm.GLOBAL.dotfiles_wezterm_config_dir or wezterm.config_dir)
 M.root = M.dirname(M.wezterm)
+M.scripts = M.join(M.root, 'scripts')
 M.media = M.join(M.root, 'media')
 M.terminal_theme = M.join(M.media, 'terminal-themes', 'nagatoro_dark.png')
+M.cpu_temperature_probe = M.join(M.scripts, 'runtime', 'get-cpu-temperature.ps1')
 
 return M
