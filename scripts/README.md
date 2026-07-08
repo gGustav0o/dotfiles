@@ -467,7 +467,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `kind` | Тип detection/install logic. |
 | `role` | `required` блокирует выбранный install profile при отсутствии; `optional` не блокирует. |
 | `usedBy` | Где компонент используется. |
-| `detect` | Правило проверки: command, module или probe. |
+| `detect` | Правило проверки: command, module или probe. Для CLI можно явно добавить `wingetPackage: true`, если winget-пакет считается валидной установкой даже без команды в `PATH`. |
 | `install` | Правило установки через `winget` или `Install-Module`. |
 | `postInstall` | Ручные действия после установки, если они нужны. |
 
@@ -477,6 +477,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 - Добавляй его id в один или несколько profiles: `Minimal`, `Default`, `Full`.
 - Runtime profile должен иметь fallback, если optional-компонента нет.
 - Если компонент требует ручного включения, отражай это в `postInstall`, а не прячь в bootstrap logic.
+- Используй `detect.wingetPackage: true` только точечно, для пакетов вроде 7-Zip, где установщик winget ожидаемо не публикует команду в `PATH`.
 - Не добавляй machine-local absolute paths в manifest.
 
 ## inventory.ps1

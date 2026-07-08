@@ -194,7 +194,8 @@
         "archive workflows"
       ],
       "detect": {
-        "command": "7z"
+        "command": "7z",
+        "wingetPackage": true
       },
       "install": {
         "method": "winget",
@@ -230,7 +231,7 @@
       },
       "install": {
         "method": "winget",
-        "id": "Canop.broot"
+        "id": "Dystroy.broot"
       }
     },
     {
@@ -426,7 +427,7 @@
       },
       "install": {
         "method": "winget",
-        "id": "XAMPPRocky.tokei"
+        "id": "XAMPPRocky.Tokei"
       }
     },
     {
@@ -488,10 +489,9 @@
       "detect": {
         "command": "ouch"
       },
-      "install": {
-        "method": "winget",
-        "id": "ouch-org.ouch"
-      }
+      "postInstall": [
+        "No current winget package is available. Install manually, for example from the upstream project or through cargo."
+      ]
     },
     {
       "id": "temperature-monitor",

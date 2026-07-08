@@ -258,6 +258,44 @@ function Invoke-DotfilesTemperatureProbe {
     return $temperature
 }
 
+function Get-DotfilesWingetPackage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+
+    if ($null -eq $winget) {
+        return $null
+    }
+
+    $output = @(
+        & $winget.Source list --id $Id --exact --source winget --accept-source-agreements --disable-interactivity 2>$null
+    )
+
+    if ($LASTEXITCODE -ne 0) {
+        return $null
+    }
+
+    $matchingLine = @(
+        $output |
+            Where-Object { [string] $_ -match [regex]::Escape($Id) } |
+            Select-Object -First 1
+    )
+
+    if ($matchingLine.Count -eq 0) {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Id     = $Id
+        Source = 'winget'
+        Detail = [string] $matchingLine[0]
+    }
+}
+
 function Get-DotfilesExtensionDetection {
     [CmdletBinding()]
     param(
@@ -281,14 +319,38 @@ function Get-DotfilesExtensionDetection {
     $detectCommand = Get-DotfilesObjectPropertyValue -Object $detect -Name 'command'
     $detectModule = Get-DotfilesObjectPropertyValue -Object $detect -Name 'module'
     $detectProbe = Get-DotfilesObjectPropertyValue -Object $detect -Name 'probe'
+    $detectWingetPackage = Get-DotfilesObjectPropertyValue -Object $detect -Name 'wingetPackage'
+    $install = Get-DotfilesObjectPropertyValue -Object $Extension -Name 'install'
+    $installMethod = Get-DotfilesObjectPropertyValue -Object $install -Name 'method'
+    $wingetPackageId = Get-DotfilesObjectPropertyValue -Object $install -Name 'id'
 
     if (-not [string]::IsNullOrWhiteSpace($detectCommand)) {
         $command = Get-Command $detectCommand -ErrorAction SilentlyContinue
 
+        if ($null -ne $command) {
+            return [pscustomobject]@{
+                Found  = $true
+                Source = $command.Source
+                Detail = $command.Source
+            }
+        }
+
+        if ($detectWingetPackage -and $installMethod -eq 'winget' -and -not [string]::IsNullOrWhiteSpace($wingetPackageId)) {
+            $package = Get-DotfilesWingetPackage -Id $wingetPackageId
+
+            if ($null -ne $package) {
+                return [pscustomobject]@{
+                    Found  = $true
+                    Source = $package.Id
+                    Detail = "winget package '$($package.Id)' is installed, but command '$detectCommand' is not available on PATH."
+                }
+            }
+        }
+
         return [pscustomobject]@{
-            Found  = $null -ne $command
-            Source = if ($null -eq $command) { $null } else { $command.Source }
-            Detail = if ($null -eq $command) { "Command '$detectCommand' is not available on PATH." } else { $command.Source }
+            Found  = $false
+            Source = $null
+            Detail = "Command '$detectCommand' is not available on PATH."
         }
     }
 
@@ -627,6 +689,7 @@ function Invoke-DotfilesWingetInstall {
                 'install',
                 '--id', $packageId,
                 '--exact',
+                '--source', 'winget',
                 '--accept-package-agreements',
                 '--accept-source-agreements',
                 '--disable-interactivity'
