@@ -19,10 +19,21 @@ function Set-WezTermUserVar {
     [Console]::Write("$esc]1337;SetUserVar=$Name=$encoded`a")
 }
 
+function Send-DragonPetCommandEvent {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('wake', 'happy', 'eat', 'fire', 'spark', 'panic')]
+        [string] $Name
+    )
+
+    $script:DragonPetCommandSeq = [int]($script:DragonPetCommandSeq + 1)
+    Set-WezTermUserVar -Name 'dragon_event' -Value "pet_$Name|$script:DragonPetCommandSeq|$(Get-Date -Format o)"
+}
+
 function pet {
     param(
         [Parameter(Position = 0)]
-        [ValidateSet('on', 'off', 'toggle', 'status')]
+        [ValidateSet('on', 'off', 'toggle', 'status', 'wake', 'happy', 'eat', 'fire', 'spark', 'panic')]
         [string] $Command = 'status'
     )
 
@@ -55,6 +66,10 @@ function pet {
             else {
                 Write-Host 'dragon pet: off'
             }
+        }
+
+        { $_ -in @('wake', 'happy', 'eat', 'fire', 'spark', 'panic') } {
+            Send-DragonPetCommandEvent -Name $Command
         }
     }
 }
