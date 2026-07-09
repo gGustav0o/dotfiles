@@ -238,14 +238,23 @@ function Invoke-DotfilesTemperatureProbe {
         return $null
     }
 
-    $output = & $runner.Source -NoLogo -NoProfile -NonInteractive -File $probeScript 2>$null
+    $commandResult = Invoke-DotfilesExternalCommand `
+        -FilePath $runner.Source `
+        -ArgumentList @(
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-File', $probeScript
+        ) `
+        -OutputMode Capture `
+        -TimeoutSeconds 15
 
-    if ($LASTEXITCODE -ne 0) {
+    if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
         return $null
     }
 
     $temperature = 0
-    $rawValue = [string]($output | Select-Object -First 1)
+    $rawValue = [string]($commandResult.StdOutTail | Select-Object -First 1)
 
     if (-not [int]::TryParse($rawValue, [ref] $temperature)) {
         return $null
@@ -271,16 +280,25 @@ function Get-DotfilesWingetPackage {
         return $null
     }
 
-    $output = @(
-        & $winget.Source list --id $Id --exact --source winget --accept-source-agreements --disable-interactivity 2>$null
-    )
+    $commandResult = Invoke-DotfilesExternalCommand `
+        -FilePath $winget.Source `
+        -ArgumentList @(
+            'list',
+            '--id', $Id,
+            '--exact',
+            '--source', 'winget',
+            '--accept-source-agreements',
+            '--disable-interactivity'
+        ) `
+        -OutputMode Capture `
+        -TimeoutSeconds 30
 
-    if ($LASTEXITCODE -ne 0) {
+    if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
         return $null
     }
 
     $matchingLine = @(
-        $output |
+        @($commandResult.StdOutTail + $commandResult.StdErrTail) |
             Where-Object { [string] $_ -match [regex]::Escape($Id) } |
             Select-Object -First 1
     )
@@ -479,8 +497,15 @@ function Get-DotfilesOutputTail {
 function New-DotfilesExternalCommandResult {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory = $true)]
-        [int] $ExitCode,
+        [Parameter()]
+        [AllowNull()]
+        [Nullable[int]] $ExitCode,
+
+        [Parameter()]
+        [bool] $TimedOut = $false,
+
+        [Parameter()]
+        [int] $DurationMs = 0,
 
         [Parameter()]
         [AllowEmptyString()]
@@ -497,8 +522,35 @@ function New-DotfilesExternalCommandResult {
 
     return [pscustomobject]@{
         ExitCode   = $ExitCode
+        TimedOut   = $TimedOut
+        DurationMs = $DurationMs
         StdOutTail = @(Get-DotfilesOutputTail -Text $StdOut -LineLimit $TailLineLimit)
         StdErrTail = @(Get-DotfilesOutputTail -Text $StdErr -LineLimit $TailLineLimit)
+    }
+}
+
+function Stop-DotfilesExternalCommandProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Diagnostics.Process] $Process
+    )
+
+    if ($Process.HasExited) {
+        return
+    }
+
+    try {
+        $Process.Kill($true)
+        return
+    }
+    catch {
+    }
+
+    try {
+        $Process.Kill()
+    }
+    catch {
     }
 }
 
@@ -517,8 +569,15 @@ function Invoke-DotfilesExternalCommand {
 
         [Parameter()]
         [ValidateRange(1, 200)]
-        [int] $TailLineLimit = 40
+        [int] $TailLineLimit = 40,
+
+        [Parameter()]
+        [ValidateRange(1, 86400)]
+        [int] $TimeoutSeconds = 120
     )
+
+    $timeoutMs = [Math]::Max(1, $TimeoutSeconds) * 1000
+    $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
     if ($OutputMode -eq 'Inherit') {
         $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
@@ -537,9 +596,24 @@ function Invoke-DotfilesExternalCommand {
 
         try {
             [void] $process.Start()
-            $process.WaitForExit()
+            $exited = $process.WaitForExit($timeoutMs)
+            $stopwatch.Stop()
 
-            return New-DotfilesExternalCommandResult -ExitCode $process.ExitCode -TailLineLimit $TailLineLimit
+            if (-not $exited) {
+                Stop-DotfilesExternalCommandProcess -Process $process
+                $process.WaitForExit()
+
+                return New-DotfilesExternalCommandResult `
+                    -ExitCode $null `
+                    -TimedOut $true `
+                    -DurationMs ([int] $stopwatch.ElapsedMilliseconds) `
+                    -TailLineLimit $TailLineLimit
+            }
+
+            return New-DotfilesExternalCommandResult `
+                -ExitCode $process.ExitCode `
+                -DurationMs ([int] $stopwatch.ElapsedMilliseconds) `
+                -TailLineLimit $TailLineLimit
         }
         finally {
             $process.Dispose()
@@ -564,12 +638,30 @@ function Invoke-DotfilesExternalCommand {
         [void] $process.Start()
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
-        $process.WaitForExit()
+        $exited = $process.WaitForExit($timeoutMs)
+        $stopwatch.Stop()
+
+        if (-not $exited) {
+            Stop-DotfilesExternalCommandProcess -Process $process
+            $process.WaitForExit()
+        }
+
         $stdout = $stdoutTask.GetAwaiter().GetResult()
         $stderr = $stderrTask.GetAwaiter().GetResult()
 
+        if (-not $exited) {
+            return New-DotfilesExternalCommandResult `
+                -ExitCode $null `
+                -TimedOut $true `
+                -DurationMs ([int] $stopwatch.ElapsedMilliseconds) `
+                -StdOut $stdout `
+                -StdErr $stderr `
+                -TailLineLimit $TailLineLimit
+        }
+
         return New-DotfilesExternalCommandResult `
             -ExitCode $process.ExitCode `
+            -DurationMs ([int] $stopwatch.ElapsedMilliseconds) `
             -StdOut $stdout `
             -StdErr $stderr `
             -TailLineLimit $TailLineLimit
@@ -585,8 +677,15 @@ function Format-DotfilesExternalCommandFailureDetail {
         [Parameter(Mandatory = $true)]
         [string] $CommandName,
 
-        [Parameter(Mandatory = $true)]
-        [int] $ExitCode,
+        [Parameter()]
+        [AllowNull()]
+        [Nullable[int]] $ExitCode,
+
+        [Parameter()]
+        [bool] $TimedOut = $false,
+
+        [Parameter()]
+        [int] $TimeoutSeconds = 0,
 
         [Parameter()]
         [object[]] $StdOutTail = @(),
@@ -595,7 +694,17 @@ function Format-DotfilesExternalCommandFailureDetail {
         [object[]] $StdErrTail = @()
     )
 
-    $detail = "$CommandName exited with code $ExitCode."
+    $detail = if ($TimedOut) {
+        if ($TimeoutSeconds -gt 0) {
+            "$CommandName timed out after ${TimeoutSeconds}s."
+        }
+        else {
+            "$CommandName timed out."
+        }
+    }
+    else {
+        "$CommandName exited with code $ExitCode."
+    }
     $tail = @($StdErrTail + $StdOutTail | Where-Object { -not [string]::IsNullOrWhiteSpace([string] $_) } | Select-Object -First 6)
 
     if ($tail.Count -gt 0) {
@@ -683,6 +792,7 @@ function Invoke-DotfilesWingetInstall {
     }
 
     if ($PSCmdlet.ShouldProcess($packageId, "Install winget package for $($Extension.id)")) {
+        $timeoutSeconds = 900
         $commandResult = Invoke-DotfilesExternalCommand `
             -FilePath $winget.Source `
             -ArgumentList @(
@@ -694,12 +804,15 @@ function Invoke-DotfilesWingetInstall {
                 '--accept-source-agreements',
                 '--disable-interactivity'
             ) `
-            -OutputMode $CommandOutputMode
+            -OutputMode $CommandOutputMode `
+            -TimeoutSeconds $timeoutSeconds
 
-        if ($commandResult.ExitCode -ne 0) {
+        if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
             $detail = Format-DotfilesExternalCommandFailureDetail `
                 -CommandName 'winget' `
                 -ExitCode $commandResult.ExitCode `
+                -TimedOut $commandResult.TimedOut `
+                -TimeoutSeconds $timeoutSeconds `
                 -StdOutTail $commandResult.StdOutTail `
                 -StdErrTail $commandResult.StdErrTail
 

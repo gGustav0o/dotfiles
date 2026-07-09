@@ -35,9 +35,11 @@ $scriptRoot = $PSScriptRoot
 $repoRoot = Split-Path -Parent $scriptRoot
 $linksLibrary = Join-Path $scriptRoot 'lib\links.ps1'
 $pathsLibrary = Join-Path $scriptRoot 'lib\paths.ps1'
+$extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
 
 . $linksLibrary
 . $pathsLibrary
+. $extensionsLibrary
 
 function New-CheckResult {
     [CmdletBinding()]
@@ -479,13 +481,22 @@ function Invoke-CpuTemperatureProbe {
         return $null
     }
 
-    $output = & $runner.Source -NoLogo -NoProfile -NonInteractive -File $ProbeScript 2>$null
+    $commandResult = Invoke-DotfilesExternalCommand `
+        -FilePath $runner.Source `
+        -ArgumentList @(
+            '-NoLogo',
+            '-NoProfile',
+            '-NonInteractive',
+            '-File', $ProbeScript
+        ) `
+        -OutputMode Capture `
+        -TimeoutSeconds 15
 
-    if ($LASTEXITCODE -ne 0) {
+    if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
         return $null
     }
 
-    $rawValue = ($output | Select-Object -First 1)
+    $rawValue = ($commandResult.StdOutTail | Select-Object -First 1)
     $temperature = 0
 
     if (-not [int]::TryParse([string] $rawValue, [ref] $temperature)) {
@@ -521,7 +532,11 @@ function Test-ExternalCommand {
         [string] $Name,
 
         [Parameter(Mandatory = $true)]
-        [scriptblock] $Command
+        [string[]] $ArgumentList,
+
+        [Parameter()]
+        [ValidateRange(1, 3600)]
+        [int] $TimeoutSeconds = 30
     )
 
     $commandInfo = Get-Command $Name -ErrorAction SilentlyContinue
@@ -530,18 +545,25 @@ function Test-ExternalCommand {
         return New-CheckResult -Name $Name -Status 'fail' -Detail 'Command is not available on PATH.'
     }
 
-    try {
-        & $Command *> $null
+    $commandResult = Invoke-DotfilesExternalCommand `
+        -FilePath $commandInfo.Source `
+        -ArgumentList $ArgumentList `
+        -OutputMode Capture `
+        -TimeoutSeconds $TimeoutSeconds
 
-        if ($LASTEXITCODE -ne 0) {
-            return New-CheckResult -Name $Name -Status 'fail' -Detail "Command exited with code $LASTEXITCODE."
-        }
+    if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
+        $detail = Format-DotfilesExternalCommandFailureDetail `
+            -CommandName $Name `
+            -ExitCode $commandResult.ExitCode `
+            -TimedOut $commandResult.TimedOut `
+            -TimeoutSeconds $TimeoutSeconds `
+            -StdOutTail $commandResult.StdOutTail `
+            -StdErrTail $commandResult.StdErrTail
 
-        return New-CheckResult -Name $Name -Status 'pass' -Detail $commandInfo.Source
+        return New-CheckResult -Name $Name -Status 'fail' -Detail $detail
     }
-    catch {
-        return New-CheckResult -Name $Name -Status 'fail' -Detail $_.Exception.Message
-    }
+
+    return New-CheckResult -Name $Name -Status 'pass' -Detail $commandInfo.Source
 }
 
 function Convert-DotfilesPathToLuaLiteralValue {
@@ -918,9 +940,10 @@ else {
 $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
-    $weztermResult = Test-ExternalCommand -Name 'wezterm' -Command {
-        wezterm --config-file $paths.Source.WezTermConfig show-keys --lua
-    }
+    $weztermResult = Test-ExternalCommand `
+        -Name 'wezterm' `
+        -ArgumentList @('--config-file', $paths.Source.WezTermConfig, 'show-keys', '--lua') `
+        -TimeoutSeconds 30
     $results.Add((New-CheckResult -Name 'WezTerm config' -Status $weztermResult.Status -Detail $weztermResult.Detail))
 }
 else {
@@ -938,9 +961,10 @@ if (Test-Path -LiteralPath $paths.Source.OhMyPoshConfig) {
         Add-CheckResult -Results $results -Name 'Oh My Posh JSON' -Status 'fail' -Detail $_.Exception.Message
     }
 
-    $ohMyPoshResult = Test-ExternalCommand -Name 'oh-my-posh' -Command {
-        oh-my-posh config export --config $paths.Source.OhMyPoshConfig --format json
-    }
+    $ohMyPoshResult = Test-ExternalCommand `
+        -Name 'oh-my-posh' `
+        -ArgumentList @('config', 'export', '--config', $paths.Source.OhMyPoshConfig, '--format', 'json') `
+        -TimeoutSeconds 30
     $results.Add((New-CheckResult -Name 'Oh My Posh config' -Status $ohMyPoshResult.Status -Detail $ohMyPoshResult.Detail))
 }
 else {

@@ -536,6 +536,16 @@ pwsh -NoLogo -NoProfile -File scripts\bootstrap.ps1 -Profile Full -ExcludeExtens
 
 Bootstrap поддерживает `-WhatIf`. Все install operations идут через manifest и возвращают structured results.
 
+Внешние команды в bootstrap/check/setup слое должны запускаться через `Invoke-DotfilesExternalCommand` из `scripts/lib/extensions.ps1`, а не прямым вызовом `& command` или зависимостью от `$LASTEXITCODE`. Это общий effect boundary для процессов: он задает deadline, убивает зависший процесс, возвращает `ExitCode`, `TimedOut`, `DurationMs` и tails stdout/stderr для диагностики.
+
+Timeout policy:
+
+| Сценарий | Timeout |
+| --- | --- |
+| Короткие detection/config checks | `15-30s` |
+| Обычная внешняя команда без явной политики | `120s` |
+| Долгие package-manager install операции | `900s` |
+
 Во время выполнения bootstrap печатает понятный plain progress:
 
 ```text

@@ -68,6 +68,9 @@ $repoRoot = Split-Path -Parent $scriptRoot
 $bootstrapScript = Join-Path $scriptRoot 'bootstrap.ps1'
 $installScript = Join-Path $scriptRoot 'install.ps1'
 $checkScript = Join-Path $scriptRoot 'check.ps1'
+$extensionsLibrary = Join-Path $scriptRoot 'lib\extensions.ps1'
+
+. $extensionsLibrary
 
 function New-DotfilesSetupForwardedArgs {
     $argsList = @('-NoLogo', '-NoProfile', '-File', $PSCommandPath, '-Profile', $ExtensionProfile)
@@ -123,10 +126,27 @@ $isPowerShellCore = $PSVersionTable.PSEdition -eq 'Core'
 
 if ($null -eq $pwshCommand) {
     if ($PSCmdlet.ShouldProcess('Microsoft.PowerShell', 'Install PowerShell 7 through winget')) {
-        winget install --id Microsoft.PowerShell --exact --accept-package-agreements --accept-source-agreements
+        $powerShellInstallTimeoutSeconds = 900
+        $wingetCommand = Get-Command winget -ErrorAction Stop
+        $installResult = Invoke-DotfilesExternalCommand `
+            -FilePath $wingetCommand.Source `
+            -ArgumentList @(
+                'install',
+                '--id', 'Microsoft.PowerShell',
+                '--exact',
+                '--accept-package-agreements',
+                '--accept-source-agreements'
+            ) `
+            -OutputMode Inherit `
+            -TimeoutSeconds $powerShellInstallTimeoutSeconds
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "winget failed to install PowerShell 7. Exit code: $LASTEXITCODE"
+        if ($installResult.TimedOut -or $installResult.ExitCode -ne 0) {
+            $detail = Format-DotfilesExternalCommandFailureDetail `
+                -CommandName 'winget' `
+                -ExitCode $installResult.ExitCode `
+                -TimedOut $installResult.TimedOut `
+                -TimeoutSeconds $powerShellInstallTimeoutSeconds
+            throw "winget failed to install PowerShell 7. $detail"
         }
     }
 
@@ -140,8 +160,23 @@ if ($null -eq $pwshCommand) {
 
 if (-not $isPowerShellCore) {
     $forwardedArgs = New-DotfilesSetupForwardedArgs
-    & $pwshCommand.Source @forwardedArgs
-    exit $LASTEXITCODE
+    $setupRerunTimeoutSeconds = 3600
+    $setupResult = Invoke-DotfilesExternalCommand `
+        -FilePath $pwshCommand.Source `
+        -ArgumentList $forwardedArgs `
+        -OutputMode Inherit `
+        -TimeoutSeconds $setupRerunTimeoutSeconds
+
+    if ($setupResult.TimedOut -or $setupResult.ExitCode -ne 0) {
+        $detail = Format-DotfilesExternalCommandFailureDetail `
+            -CommandName 'pwsh' `
+            -ExitCode $setupResult.ExitCode `
+            -TimedOut $setupResult.TimedOut `
+            -TimeoutSeconds $setupRerunTimeoutSeconds
+        throw "PowerShell 7 setup rerun failed. $detail"
+    }
+
+    exit 0
 }
 
 & $bootstrapScript `
