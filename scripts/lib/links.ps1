@@ -387,6 +387,29 @@ function New-DotfilesLinkResult {
     }
 }
 
+function New-DotfilesRemovalResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Status,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Target,
+
+        [string] $Detail
+    )
+
+    return [pscustomobject]@{
+        Name   = $Name
+        Status = $Status
+        Target = $Target
+        Detail = $Detail
+    }
+}
+
 function New-DotfilesLink {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -484,4 +507,182 @@ function New-DotfilesLink {
     $status = if ($created) { 'linked' } elseif ($WhatIfPreference) { 'would-link' } else { 'skipped' }
 
     return New-DotfilesLinkResult -Name $Name -Status $status -Source $sourceFull -Target $targetFull -Detail $detail
+}
+
+function Remove-DotfilesManagedLink {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Target,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ExpectedTarget
+    )
+
+    $targetFull = Resolve-DotfilesFullPath -Path $Target
+    $expectedFull = Resolve-DotfilesFullPath -Path $ExpectedTarget
+    $linkInfo = Get-DotfilesLinkInfo -Path $targetFull
+
+    if ($null -ne $linkInfo.Error) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $targetFull -Detail "Cannot inspect target path: $($linkInfo.Error)"
+    }
+
+    if (-not $linkInfo.Exists) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'absent' -Target $targetFull -Detail 'Target is already absent.'
+    }
+
+    if (-not $linkInfo.IsLink) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'foreign' -Target $targetFull -Detail 'Target exists but is not a link; not removing.'
+    }
+
+    if (-not (Test-DotfilesLinkTarget -Path $targetFull -ExpectedTarget $expectedFull)) {
+        $actualTargets = @(Get-DotfilesResolvedLinkTargets -LinkInfo $linkInfo)
+        $detail = if ($actualTargets.Count -gt 0) {
+            "Link target is not managed by this repository: $($actualTargets -join ' | ')"
+        }
+        else {
+            'Link target could not be resolved as this repository; not removing.'
+        }
+
+        return New-DotfilesRemovalResult -Name $Name -Status 'foreign' -Target $targetFull -Detail $detail
+    }
+
+    if ($PSCmdlet.ShouldProcess($targetFull, 'Remove managed link')) {
+        try {
+            Remove-Item -LiteralPath $targetFull -Force -ErrorAction Stop
+            return New-DotfilesRemovalResult -Name $Name -Status 'removed' -Target $targetFull -Detail "Removed link to $expectedFull."
+        }
+        catch {
+            return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $targetFull -Detail "Cannot remove managed link: $($_.Exception.Message)"
+        }
+    }
+
+    $status = if ($WhatIfPreference) { 'would-remove' } else { 'skipped' }
+    return New-DotfilesRemovalResult -Name $Name -Status $status -Target $targetFull -Detail "Would remove link to $expectedFull."
+}
+
+function Get-DotfilesManagedBlockRange {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Content,
+
+        [Parameter(Mandatory = $true)]
+        [string] $BeginMarker,
+
+        [Parameter(Mandatory = $true)]
+        [string] $EndMarker,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ExpectedNeedle
+    )
+
+    $escapedBegin = [regex]::Escape($BeginMarker)
+    $escapedEnd = [regex]::Escape($EndMarker)
+    $matches = [regex]::Matches($Content, "(?s)$escapedBegin.*?$escapedEnd")
+
+    foreach ($match in $matches) {
+        if ($match.Value.Contains($ExpectedNeedle)) {
+            return [pscustomobject]@{
+                Index  = $match.Index
+                Length = $match.Length
+                Value  = $match.Value
+            }
+        }
+    }
+
+    return $null
+}
+
+function Remove-DotfilesManagedBlock {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Path,
+
+        [Parameter(Mandatory = $true)]
+        [string] $BeginMarker,
+
+        [Parameter(Mandatory = $true)]
+        [string] $EndMarker,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ExpectedNeedle
+    )
+
+    $fullPath = Resolve-DotfilesFullPath -Path $Path
+    $pathState = Get-DotfilesPathState -Path $fullPath
+
+    if ($null -ne $pathState.Error) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $fullPath -Detail "Cannot inspect target file: $($pathState.Error)"
+    }
+
+    if (-not $pathState.Exists) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'absent' -Target $fullPath -Detail 'Target is already absent.'
+    }
+
+    if ($pathState.Item.PSIsContainer) {
+        return New-DotfilesRemovalResult -Name $Name -Status 'foreign' -Target $fullPath -Detail 'Target is a directory; not removing.'
+    }
+
+    try {
+        $content = Get-Content -LiteralPath $fullPath -Raw -ErrorAction Stop
+    }
+    catch {
+        return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $fullPath -Detail "Cannot read target file: $($_.Exception.Message)"
+    }
+
+    $range = Get-DotfilesManagedBlockRange `
+        -Content $content `
+        -BeginMarker $BeginMarker `
+        -EndMarker $EndMarker `
+        -ExpectedNeedle $ExpectedNeedle
+
+    if ($null -eq $range) {
+        if ($content.Contains($BeginMarker) -or $content.Contains($EndMarker)) {
+            return New-DotfilesRemovalResult -Name $Name -Status 'foreign' -Target $fullPath -Detail 'Managed markers exist, but they do not point to this repository; not removing.'
+        }
+
+        return New-DotfilesRemovalResult -Name $Name -Status 'absent' -Target $fullPath -Detail 'Managed block is absent.'
+    }
+
+    $remaining = ($content.Remove($range.Index, $range.Length)).Trim()
+
+    if ([string]::IsNullOrWhiteSpace($remaining)) {
+        if ($PSCmdlet.ShouldProcess($fullPath, 'Remove managed loader file')) {
+            try {
+                Remove-Item -LiteralPath $fullPath -Force -ErrorAction Stop
+                return New-DotfilesRemovalResult -Name $Name -Status 'removed' -Target $fullPath -Detail 'Removed managed loader file.'
+            }
+            catch {
+                return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $fullPath -Detail "Cannot remove managed loader file: $($_.Exception.Message)"
+            }
+        }
+
+        $status = if ($WhatIfPreference) { 'would-remove' } else { 'skipped' }
+        return New-DotfilesRemovalResult -Name $Name -Status $status -Target $fullPath -Detail 'Would remove managed loader file.'
+    }
+
+    $nextContent = $content.Remove($range.Index, $range.Length)
+    $nextContent = [regex]::Replace($nextContent, "(\r?\n){3,}", [Environment]::NewLine + [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
+
+    if ($PSCmdlet.ShouldProcess($fullPath, 'Remove managed loader block')) {
+        try {
+            Set-Content -LiteralPath $fullPath -Value $nextContent -NoNewline -Encoding utf8 -ErrorAction Stop
+            return New-DotfilesRemovalResult -Name $Name -Status 'updated' -Target $fullPath -Detail 'Removed managed loader block.'
+        }
+        catch {
+            return New-DotfilesRemovalResult -Name $Name -Status 'error' -Target $fullPath -Detail "Cannot update target file: $($_.Exception.Message)"
+        }
+    }
+
+    $status = if ($WhatIfPreference) { 'would-update' } else { 'skipped' }
+    return New-DotfilesRemovalResult -Name $Name -Status $status -Target $fullPath -Detail 'Would remove managed loader block.'
 }

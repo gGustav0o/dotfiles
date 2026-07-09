@@ -9,6 +9,7 @@
 - `preview-tui.ps1` - безопасный fake preview TUI renderer-а без установки внешних программ.
 - `inventory.ps1` - read-only инвентаризация известных расширений и зависимостей.
 - `install.ps1` - публичная точка входа установщика.
+- `uninstall.ps1` - proof-based удаление только тех install artifacts, которые управляются этим репозиторием.
 - `check.ps1` - read-only проверка репозитория, конфигов и install-state.
 - `lib/links.ps1` - внутренняя библиотека для безопасной работы со ссылками, директориями и backup-файлами.
 - `lib/extensions.ps1` - внутренняя библиотека для чтения manifest-а расширений, выбора профиля, detection и bootstrap-install.
@@ -21,6 +22,7 @@
 - `setup.ps1` оркестрирует полный сценарий новой машины.
 - `bootstrap.ps1` устанавливает внешние программы и модули.
 - `install.ps1` не ставит внешние программы; он проверяет наличие выбранных зависимостей, создает live-ссылки на репозиторий и добавляет managed loader в текущий PowerShell profile.
+- `uninstall.ps1` удаляет только доказуемо управляемые live-ссылки и loader blocks; внешние программы, PowerShell-модули и backup-файлы он не трогает.
 - `check.ps1` ничего не меняет и валидирует текущее состояние.
 
 ## Быстрый Старт
@@ -337,24 +339,56 @@ Parser/runtime errors PowerShell могут дать другие non-zero exit 
 
 Если managed loader block есть, но указывает на другой путь, блок будет обновлен in-place.
 
-### Ручной Откат
+## uninstall.ps1
 
-Пока отдельного `uninstall.ps1` нет.
+`uninstall.ps1` удаляет install artifacts, если их ownership можно доказать по текущему repository root.
 
-Ручной rollback:
-
-1. Удалить `$HOME\.config\wezterm`, если это ссылка, созданная установщиком.
-2. Если был создан backup старого WezTerm config, восстановить его из `.backup-YYYYMMDD-HHMMSS`.
-3. Удалить `$HOME\.config\oh-my-posh`, если это ссылка, созданная установщиком.
-4. Если был создан backup старого Oh My Posh config, восстановить его из `.backup-YYYYMMDD-HHMMSS`.
-5. В `$PROFILE.CurrentUserCurrentHost` удалить блок между маркерами:
+План без изменений:
 
 ```powershell
-# >>> dotfiles managed profile loader >>>
-# <<< dotfiles managed profile loader <<<
+pwsh -NoLogo -NoProfile -File scripts\uninstall.ps1 -WhatIf
 ```
 
-Если установщик создавал backup профиля, путь к backup-файлу будет напечатан в `Install results`.
+Удалить все управляемые install artifacts:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\uninstall.ps1
+```
+
+Удалить только выбранные компоненты:
+
+```powershell
+pwsh -NoLogo -NoProfile -File scripts\uninstall.ps1 -Component WezTerm
+pwsh -NoLogo -NoProfile -File scripts\uninstall.ps1 -Component WezTermEntrypoint,PowerShellProfile
+pwsh -NoLogo -NoProfile -File scripts\uninstall.ps1 -Component WezTermConfig
+```
+
+Компоненты:
+
+| Component | Что удаляется |
+| --- | --- |
+| `All` | Все доказуемо управляемые install artifacts. |
+| `WezTerm` | Группа: `WezTermEntrypoint` и `WezTermConfig`. |
+| `WezTermConfig` | `$HOME\.config\wezterm`, только если это link/junction на `wezterm` текущего репозитория. |
+| `WezTermEntrypoint` | Managed block/file активного WezTerm entrypoint, только если он указывает на `wezterm\wezterm.lua` текущего репозитория. |
+| `OhMyPosh` | `$HOME\.config\oh-my-posh`, только если это link/junction на `oh-my-posh` текущего репозитория. |
+| `PowerShellProfile` | Managed loader block/file в `$PROFILE.CurrentUserCurrentHost`, только если он указывает на профиль текущего репозитория. |
+
+Ownership rules намеренно строгие. Если target существует, но не является ссылкой на этот репозиторий, или managed marker указывает на другой repo path, результат будет `foreign`, и файл не будет изменен.
+
+`uninstall.ps1` не удаляет внешние программы из `dotfiles.extensions.json`, PowerShell-модули, generated repo artifacts и `.backup-YYYYMMDD-HHMMSS` файлы. Backup-файлы создаются как пользовательская точка восстановления, поэтому их восстановление или удаление должно быть явным ручным действием.
+
+### Статусы Удаления
+
+| Статус | Значение |
+| --- | --- |
+| `removed` | Управляемая ссылка или managed loader file удалены. |
+| `updated` | Из файла удален только managed loader block, пользовательский контент сохранен. |
+| `would-remove` | Файл или ссылка были бы удалены в режиме `-WhatIf`. |
+| `would-update` | Managed block был бы удален из файла в режиме `-WhatIf`. |
+| `absent` | Управляемого artifact-а уже нет. |
+| `foreign` | Target существует, но ownership этим репозиторием не доказан; изменений нет. |
+| `error` | Target не удалось проверить или изменить. |
 
 ### Проверка После Установки
 
@@ -812,7 +846,6 @@ pwsh -NoLogo -NoProfile -NonInteractive -File scripts\runtime\get-cpu-temperatur
 
 Текущая структура рассчитана на добавление:
 
-- `uninstall.ps1` - удаление только тех ссылок и managed loader blocks, которые создал этот репозиторий.
-- `bootstrap.ps1` - установка внешних программ через package manager, отдельно от безопасной установки dotfiles.
+- отдельных restore/backup-management команд, если понадобится автоматизировать восстановление timestamped backups.
 
 Установку, проверку, удаление и bootstrap зависимостей лучше держать раздельными. Так `install.ps1` остается предсказуемым и безопасным.
