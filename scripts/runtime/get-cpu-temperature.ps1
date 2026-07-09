@@ -244,6 +244,10 @@ function Get-DotfilesCpuTemperatureSample {
     return [math]::Round(($values | Measure-Object -Average).Average)
 }
 
+if ($MyInvocation.InvocationName -eq '.') {
+    return
+}
+
 $temperature = Get-DotfilesCpuTemperatureSample
 
 if ($null -eq $temperature) {

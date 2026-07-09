@@ -1,7 +1,5 @@
 local wezterm = require 'wezterm'
 
-local paths = require 'modules.paths'
-
 local M = {}
 
 local colors = {
@@ -13,11 +11,12 @@ local colors = {
 }
 
 local cpu_temperature_cache = {
-  checked_at = 0,
+  received_at = 0,
   value = nil,
+  source = nil,
 }
 
-local cpu_temperature_cache_seconds = 30
+local cpu_temperature_stale_seconds = 120
 
 local function render_text_segment(text, color)
   return {
@@ -27,8 +26,8 @@ local function render_text_segment(text, color)
   }
 end
 
-local function parse_temperature(output)
-  local raw_value = tostring(output or ''):match('[-+]?%d+%.?%d*')
+local function parse_temperature(value)
+  local raw_value = tostring(value or ''):match('^%s*([-+]?%d+%.?%d*)')
   local value = tonumber(raw_value)
 
   if value == nil or value <= 0 or value >= 130 then
@@ -38,48 +37,44 @@ local function parse_temperature(output)
   return math.floor(value + 0.5)
 end
 
-local function run_child_process(command)
-  if not wezterm.run_child_process then
-    return nil
-  end
-
-  local ok, success, stdout = pcall(wezterm.run_child_process, command)
-
-  if not ok or not success then
-    return nil
-  end
-
-  return stdout
-end
-
-local function read_cpu_temperature()
-  local commands = {
-    { 'pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-File', paths.cpu_temperature_probe },
-    { 'powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-File', paths.cpu_temperature_probe },
-  }
-
-  for _, command in ipairs(commands) do
-    local value = parse_temperature(run_child_process(command))
-
-    if value ~= nil then
-      return value
-    end
-  end
-
-  return nil
-end
-
 local function get_cpu_temperature()
   local now = os.time()
 
-  if now - cpu_temperature_cache.checked_at < cpu_temperature_cache_seconds then
-    return cpu_temperature_cache.value
+  if cpu_temperature_cache.value == nil then
+    return nil
   end
 
-  cpu_temperature_cache.checked_at = now
-  cpu_temperature_cache.value = read_cpu_temperature()
+  if now - cpu_temperature_cache.received_at > cpu_temperature_stale_seconds then
+    return nil
+  end
 
   return cpu_temperature_cache.value
+end
+
+local function set_cpu_temperature_from_payload(value)
+  local temperature = parse_temperature(value)
+
+  if temperature == nil then
+    cpu_temperature_cache.value = nil
+    cpu_temperature_cache.received_at = 0
+    cpu_temperature_cache.source = nil
+    return
+  end
+
+  local source = tostring(value or ''):match('^[^|]+|[^|]*|([^|]+)')
+  cpu_temperature_cache.value = temperature
+  cpu_temperature_cache.received_at = os.time()
+  cpu_temperature_cache.source = source
+end
+
+function M.apply_to_config(config)
+  wezterm.on('user-var-changed', function(window, pane, name, value)
+    if name ~= 'dotfiles_cpu_temperature' then
+      return
+    end
+
+    set_cpu_temperature_from_payload(value)
+  end)
 end
 
 function M.render_time_segment()

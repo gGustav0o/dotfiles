@@ -6,6 +6,7 @@ $profileRoot = $PSScriptRoot
 
 . (Join-Path $profileRoot 'modules\session.ps1')
 . (Join-Path $profileRoot 'modules\paths.ps1')
+. (Join-Path $profileRoot 'modules\system-status.ps1')
 . (Join-Path $profileRoot 'modules\encoding.ps1')
 . (Join-Path $profileRoot 'modules\psreadline.ps1')
 . (Join-Path $profileRoot 'modules\terminal-icons.ps1')

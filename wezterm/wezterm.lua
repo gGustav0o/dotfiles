@@ -15,6 +15,7 @@ local dragon_pet = require 'modules.dragon_pet'
 local identity = require 'modules.identity'
 local system_status = require 'modules.system_status'
 dragon_pet.apply_to_config(config)
+system_status.apply_to_config(config)
 require('modules.ritual').apply_to_config(config)
 require('modules.statusline').apply_to_config(config, {
   dragon_pet = dragon_pet,

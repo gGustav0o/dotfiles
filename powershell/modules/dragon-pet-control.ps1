@@ -11,12 +11,7 @@ function Set-WezTermUserVar {
         [string] $Value
     )
 
-    $esc = [char]27
-    $encoded = [Convert]::ToBase64String(
-        [System.Text.Encoding]::UTF8.GetBytes($Value)
-    )
-
-    [Console]::Write("$esc]1337;SetUserVar=$Name=$encoded`a")
+    Set-DotfilesWezTermUserVar -Name $Name -Value $Value
 }
 
 function Send-DragonPetCommandEvent {

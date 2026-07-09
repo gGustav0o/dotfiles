@@ -12,7 +12,7 @@
 - `check.ps1` - read-only проверка репозитория, конфигов и install-state.
 - `lib/links.ps1` - внутренняя библиотека для безопасной работы со ссылками, директориями и backup-файлами.
 - `lib/extensions.ps1` - внутренняя библиотека для чтения manifest-а расширений, выбора профиля, detection и bootstrap-install.
-- `runtime/get-cpu-temperature.ps1` - read-only probe температуры CPU для `check.ps1` и WezTerm statusline.
+- `runtime/get-cpu-temperature.ps1` - read-only probe температуры CPU для `check.ps1` и PowerShell publisher-а, который передает sample в WezTerm statusline через user var.
 
 Список внешних компонентов находится в корневом `dotfiles.extensions.json`.
 
@@ -396,7 +396,7 @@ pwsh -NoLogo -NoProfile -File scripts\check.ps1 -StrictInstallState
 | `PowerShell profile modules` | Все module references из `powershell\Microsoft.PowerShell_profile.ps1` существуют. |
 | `Active PowerShell profile` | Активный `$PROFILE.CurrentUserCurrentHost` содержит managed loader на профиль из репозитория и предупреждает о старом unmanaged `Set-PSReadLineOption` вне loader block. |
 | `WezTerm config` | `wezterm --config-file wezterm\wezterm.lua show-keys --lua` завершается успешно. |
-| `CPU temperature sensor` | Для statusline доступен CPU temperature provider через общий probe `scripts\runtime\get-cpu-temperature.ps1`. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. На Linux проверяются CPU thermal zones из `/sys/class/thermal`. |
+| `CPU temperature sensor` | Для statusline доступен CPU temperature provider через общий probe `scripts\runtime\get-cpu-temperature.ps1`. WezTerm не запускает probe из render-path: PowerShell profile публикует sample в `dotfiles_cpu_temperature`, а WezTerm рендерит последний cached value. На Windows проверяются LibreHardwareMonitor/OpenHardwareMonitor WMI, LibreHardwareMonitor Remote Web Server на `127.0.0.1:8085`, и `MSAcpi_ThermalZoneTemperature`. На Linux проверяются CPU thermal zones из `/sys/class/thermal`. |
 | `Oh My Posh JSON` | Theme JSON читается через `ConvertFrom-Json`. |
 | `Oh My Posh config` | `oh-my-posh config export` принимает theme config. |
 | `Repository media asset` | Ожидаемый asset `media\terminal-themes\nagatoro_dark.png` существует. |
@@ -773,7 +773,7 @@ Link result shape:
 
 ## runtime/get-cpu-temperature.ps1
 
-`runtime/get-cpu-temperature.ps1` - единый read-only источник CPU temperature sample для проверок и WezTerm statusline.
+`runtime/get-cpu-temperature.ps1` - единый read-only источник CPU temperature sample для проверок и PowerShell publisher-а, который передает sample в WezTerm через `dotfiles_cpu_temperature`.
 
 CLI contract:
 
@@ -786,7 +786,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -File scripts\runtime\get-cpu-temperatur
 - stdout содержит только одно округленное значение Celsius, например `72`;
 - если sensor provider недоступен, stdout остается пустым, а exit code равен `1`;
 - diagnostic details доступны через `-Verbose`;
-- скрипт не загружает пользовательский PowerShell profile.
+- скрипт не загружает пользовательский PowerShell profile;
+- при dot-source режиме скрипт только объявляет probe functions и не пишет в stdout.
 
 ## Будущие Скрипты
 

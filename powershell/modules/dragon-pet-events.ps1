@@ -12,11 +12,7 @@ function Send-DragonPetWezTermVar {
     )
 
     try {
-        $esc = [char]27
-        $bel = [char]7
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Value)
-        $encoded = [Convert]::ToBase64String($bytes)
-        [Console]::Out.Write($esc + "]1337;SetUserVar=" + $Name + "=" + $encoded + $bel)
+        Set-DotfilesWezTermUserVar -Name $Name -Value $Value
     }
     catch {
         Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message

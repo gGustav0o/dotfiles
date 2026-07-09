@@ -60,3 +60,36 @@ function Test-DotfilesCommandAvailable {
 
     return $null -ne (Get-Command $Name -ErrorAction SilentlyContinue)
 }
+
+function Test-DotfilesWezTermSession {
+    if (-not (Test-DotfilesInteractiveSession)) {
+        return $false
+    }
+
+    return -not [string]::IsNullOrWhiteSpace($env:WEZTERM_PANE)
+}
+
+function Set-DotfilesWezTermUserVar {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    try {
+        if ([Console]::IsOutputRedirected) {
+            return
+        }
+
+        $escape = [char]27
+        $bel = [char]7
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($Value))
+        [Console]::Out.Write($escape + "]1337;SetUserVar=" + $Name + "=" + $encoded + $bel)
+    }
+    catch {
+        Write-DotfilesDebug -Component 'wezterm-user-var' -Message $_.Exception.Message
+    }
+}
