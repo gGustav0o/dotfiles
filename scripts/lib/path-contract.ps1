@@ -47,6 +47,58 @@ function Read-DotfilesPathContract {
     return $contract
 }
 
+function Get-DotfilesSourcePathContractKeys {
+    [CmdletBinding()]
+    param()
+
+    return @(
+        'PowerShell',
+        'PowerShellProfile',
+        'PowerShellModules',
+        'Scripts',
+        'WezTerm',
+        'WezTermConfig',
+        'OhMyPosh',
+        'OhMyPoshConfig',
+        'Media',
+        'TerminalTheme',
+        'CpuTemperatureProbe'
+    )
+}
+
+function Get-DotfilesSourcePathContract {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ContractPath
+    )
+
+    $contract = Read-DotfilesPathContract -Path $ContractPath
+
+    if (-not $contract.Contains('source')) {
+        throw "Dotfiles path contract does not contain a [source] section: $ContractPath"
+    }
+
+    $source = $contract['source']
+    $result = [ordered]@{}
+
+    foreach ($key in Get-DotfilesSourcePathContractKeys) {
+        if (-not $source.Contains($key) -or [string]::IsNullOrWhiteSpace($source[$key])) {
+            throw "Dotfiles path contract is missing source path '$key': $ContractPath"
+        }
+
+        $relativePath = [string] $source[$key]
+
+        if ([System.IO.Path]::IsPathRooted($relativePath)) {
+            throw "Dotfiles source path contract must use relative paths: $relativePath"
+        }
+
+        $result[$key] = $relativePath
+    }
+
+    return $result
+}
+
 function Join-DotfilesContractPath {
     [CmdletBinding()]
     param(
@@ -75,32 +127,7 @@ function Get-DotfilesSourcePathsFromContract {
     )
 
     $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RepositoryRoot)
-    $contract = Read-DotfilesPathContract -Path $ContractPath
-
-    if (-not $contract.Contains('source')) {
-        throw "Dotfiles path contract does not contain a [source] section: $ContractPath"
-    }
-
-    $source = $contract['source']
-    $requiredKeys = @(
-        'PowerShell',
-        'PowerShellProfile',
-        'PowerShellModules',
-        'Scripts',
-        'WezTerm',
-        'WezTermConfig',
-        'OhMyPosh',
-        'OhMyPoshConfig',
-        'Media',
-        'TerminalTheme',
-        'CpuTemperatureProbe'
-    )
-
-    foreach ($key in $requiredKeys) {
-        if (-not $source.Contains($key) -or [string]::IsNullOrWhiteSpace($source[$key])) {
-            throw "Dotfiles path contract is missing source path '$key': $ContractPath"
-        }
-    }
+    $source = Get-DotfilesSourcePathContract -ContractPath $ContractPath
 
     return [pscustomobject]@{
         Root                = $root

@@ -843,6 +843,44 @@ function Test-WezTermEntrypoint {
 
     return New-CheckResult -Name 'Active WezTerm entrypoint' -Status $statusOnMismatch -Detail "Active config entrypoint does not load repository config: $targetFull"
 }
+
+function Test-WezTermGeneratedPathModule {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $target = Get-DotfilesWezTermSourcePathModulePath -RepositoryRoot $RepositoryRoot
+
+    try {
+        $expected = New-DotfilesWezTermSourcePathModuleContent -RepositoryRoot $RepositoryRoot
+    }
+    catch {
+        return New-CheckResult -Name 'WezTerm path data' -Status 'fail' -Detail $_.Exception.Message
+    }
+
+    if (-not (Test-Path -LiteralPath $target)) {
+        return New-CheckResult -Name 'WezTerm path data' -Status 'fail' -Detail "Generated path module is missing: $target"
+    }
+
+    try {
+        $actual = Get-Content -Raw -LiteralPath $target -ErrorAction Stop
+    }
+    catch {
+        return New-CheckResult -Name 'WezTerm path data' -Status 'fail' -Detail "Cannot read generated path module: $($_.Exception.Message)"
+    }
+
+    $normalizedActual = $actual -replace "`r`n", "`n"
+    $normalizedExpected = $expected -replace "`r`n", "`n"
+
+    if ($normalizedActual -ne $normalizedExpected) {
+        return New-CheckResult -Name 'WezTerm path data' -Status 'fail' -Detail "Generated path module is stale: $target"
+    }
+
+    return New-CheckResult -Name 'WezTerm path data' -Status 'pass' -Detail "Generated from dotfiles.paths: $target"
+}
+
 function Test-InstallTarget {
     [CmdletBinding()]
     param(
@@ -938,6 +976,7 @@ else {
 }
 
 $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
+$results.Add((Test-WezTermGeneratedPathModule -RepositoryRoot $repoRoot))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
     $weztermResult = Test-ExternalCommand `

@@ -109,7 +109,7 @@ Install targets - пользовательские пути конкретной
 - `dotfiles.paths` является source of truth для source paths внутри репозитория.
 - `scripts/lib/paths.ps1` является adapter-ом для install/check scripts и дополнительно вычисляет install targets.
 - `powershell/modules/paths.ps1` является runtime PowerShell adapter-ом поверх `dotfiles.paths`.
-- `wezterm/modules/paths.lua` является runtime WezTerm adapter-ом поверх `dotfiles.paths`.
+- `wezterm/modules/paths.lua` является runtime WezTerm adapter-ом поверх generated Lua data из `wezterm/modules/generated/source_paths.lua`.
 - `dotfiles.extensions.json` является source of truth для внешних программ, PowerShell-модулей и capability-компонентов.
 - Обычные profile helpers не должны собирать пути к файлам репозитория вручную.
 - WezTerm modules не должны хранить machine-local absolute paths; media/config paths берутся из `modules.paths`.
@@ -675,9 +675,11 @@ Installer/check scripts должны брать пути из `Get-DotfilesPathS
 
 ## lib/path-contract.ps1
 
-`lib/path-contract.ps1` читает `dotfiles.paths` и строит абсолютные source paths от repository root.
+`lib/path-contract.ps1` читает `dotfiles.paths`, валидирует required keys и строит абсолютные source paths от repository root.
 
 Этот helper используется как `scripts/lib/paths.ps1`, так и runtime `powershell/modules/paths.ps1`, чтобы PowerShell-код не держал две копии одного source path contract.
+
+WezTerm не парсит `dotfiles.paths` напрямую. Maintenance adapter `scripts/lib/paths.ps1` генерирует `wezterm/modules/generated/source_paths.lua`, а `wezterm/modules/paths.lua` только читает готовую Lua table и превращает относительные source paths в runtime paths. `check.ps1` проверяет, что generated module синхронизирован с `dotfiles.paths`; `install.ps1` обновляет его перед установкой WezTerm config.
 
 ## lib/links.ps1
 

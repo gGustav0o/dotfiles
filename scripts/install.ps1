@@ -450,6 +450,33 @@ function Set-PowerShellProfileLoader {
     return New-InstallResult -Name 'PowerShell profile' -Status 'updated' -Target $targetFull -Detail "Copied existing profile to $backupPath and appended loader block."
 }
 
+function Set-WezTermGeneratedPathModule {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    try {
+        $result = Set-DotfilesWezTermSourcePathModule -RepositoryRoot $RepositoryRoot -WhatIf:$WhatIfPreference
+
+        return New-InstallResult `
+            -Name 'WezTerm path data' `
+            -Status $result.Status `
+            -Target $result.Path `
+            -Detail $result.Detail
+    }
+    catch {
+        $target = Get-DotfilesWezTermSourcePathModulePath -RepositoryRoot $RepositoryRoot
+
+        return New-InstallResult `
+            -Name 'WezTerm path data' `
+            -Status 'error' `
+            -Target $target `
+            -Detail $_.Exception.Message
+    }
+}
+
 $installResults = New-Object System.Collections.Generic.List[object]
 $dependencyResults = New-Object System.Collections.Generic.List[object]
 
@@ -466,6 +493,7 @@ foreach ($dependencyResult in Get-DotfilesExtensionDependencyResults -Catalog $e
 
 $paths = Get-DotfilesPathSet -RepositoryRoot $repoRoot
 
+$installResults.Add((Set-WezTermGeneratedPathModule -RepositoryRoot $repoRoot -WhatIf:$WhatIfPreference))
 $installResults.Add((New-DotfilesDirectory -Name 'Config root' -Path $paths.Install.ConfigRoot -WhatIf:$WhatIfPreference))
 
 $installResults.Add((New-DotfilesLink -Name 'WezTerm config' -Source $paths.Source.WezTerm -Target $paths.Install.WezTerm -Kind Directory -Force:$Force -WhatIf:$WhatIfPreference))

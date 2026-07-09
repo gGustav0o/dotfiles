@@ -38,58 +38,6 @@ function M.dirname(path)
   return normalized:sub(1, index - 1)
 end
 
-local function trim(value)
-  return (value:gsub('^%s+', ''):gsub('%s+$', ''))
-end
-
-local function read_file(path)
-  local file, error_message = io.open(path, 'r')
-
-  if file == nil then
-    error('Unable to read dotfiles path contract: ' .. path .. ' (' .. tostring(error_message) .. ')')
-  end
-
-  local content = file:read('*a')
-  file:close()
-
-  return content
-end
-
-local function parse_path_contract(content, path)
-  local contract = {}
-  local section = nil
-  local line_number = 0
-
-  for line in (content .. '\n'):gmatch('([^\r\n]*)\r?\n') do
-    line_number = line_number + 1
-
-    local trimmed = trim(line)
-
-    if trimmed ~= '' and not trimmed:match('^[#;]') then
-      local section_name = trimmed:match('^%[([%a][%w_-]*)%]$')
-
-      if section_name ~= nil then
-        section = section_name
-        contract[section] = contract[section] or {}
-      else
-        if section == nil then
-          error('Invalid dotfiles path contract line ' .. line_number .. ' in ' .. path .. ': value appears before a section')
-        end
-
-        local key, value = trimmed:match('^([%a][%w_]*)%s*=%s*(.+)$')
-
-        if key == nil then
-          error('Invalid dotfiles path contract line ' .. line_number .. ' in ' .. path .. ': ' .. line)
-        end
-
-        contract[section][key] = trim(value)
-      end
-    end
-  end
-
-  return contract
-end
-
 local function require_source_path(source, key)
   local relative_path = source[key]
 
@@ -107,12 +55,11 @@ end
 local config_wezterm = normalize_separators(wezterm.GLOBAL.dotfiles_wezterm_config_dir or wezterm.config_dir)
 M.root = M.dirname(config_wezterm)
 
-local contract_path = M.join(M.root, 'dotfiles.paths')
-local contract = parse_path_contract(read_file(contract_path), contract_path)
+local contract = require 'modules.generated.source_paths'
 local source = contract.source
 
 if source == nil then
-  error('Dotfiles path contract does not contain a [source] section: ' .. contract_path)
+  error('Generated dotfiles path module does not contain source paths')
 end
 
 M.powershell = require_source_path(source, 'PowerShell')
