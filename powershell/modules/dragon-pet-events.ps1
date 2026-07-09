@@ -167,41 +167,219 @@ function Get-DragonPetCommandEvent {
     return 'success'
 }
 
+function Test-DragonPetCommandUsesNativeExitCode {
+    param(
+        [AllowNull()]
+        [string] $CommandLine
+    )
+
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+        return $false
+    }
+
+    $lower = $CommandLine.Trim().ToLowerInvariant()
+
+    return $lower -match '(^|\s)(ctest|gtest|pytest|npm|dotnet|cmake|ninja|msbuild|make|cargo|git|codex|claude|aider|nano|vim|nvim|code)(\.exe)?(\s|$)'
+}
+
+function Get-DragonPetHistoryCommandSucceeded {
+    param(
+        [AllowNull()]
+        [object] $History,
+
+        [AllowNull()]
+        [object] $LastSuccess,
+
+        [AllowNull()]
+        [object] $LastExitCode
+    )
+
+    if ($LastSuccess -is [bool]) {
+        return $LastSuccess
+    }
+
+    if ($null -eq $History) {
+        return $null
+    }
+
+    $executionStatus = if ($null -eq $History.PSObject.Properties['ExecutionStatus']) {
+        ''
+    }
+    else {
+        [string] $History.ExecutionStatus
+    }
+
+    switch ($executionStatus) {
+        'Failed' {
+            return $false
+        }
+
+        'Stopped' {
+            return $false
+        }
+
+        'Completed' {
+            if (
+                $LastExitCode -is [int] -and
+                $LastExitCode -ne 0 -and
+                (Test-DragonPetCommandUsesNativeExitCode -CommandLine $History.CommandLine)
+            ) {
+                return $false
+            }
+
+            return $true
+        }
+
+        default {
+            return $null
+        }
+    }
+}
+
+function Get-DragonPetHistoryDurationMs {
+    param(
+        [AllowNull()]
+        [object] $History
+    )
+
+    if ($null -eq $History) {
+        return 0
+    }
+
+    if (
+        $null -ne $History.PSObject.Properties['Duration'] -and
+        $History.Duration -is [timespan]
+    ) {
+        return [int] $History.Duration.TotalMilliseconds
+    }
+
+    if ($null -ne $History.StartExecutionTime -and $null -ne $History.EndExecutionTime) {
+        $duration = $History.EndExecutionTime - $History.StartExecutionTime
+        return [int] $duration.TotalMilliseconds
+    }
+
+    return 0
+}
+
+function New-DragonPetPromptSnapshot {
+    param(
+        [AllowNull()]
+        [object] $LastSuccess,
+
+        [object] $LastExitCode
+    )
+
+    $history = Get-History -Count 1 -ErrorAction SilentlyContinue
+    $commandSucceeded = Get-DragonPetHistoryCommandSucceeded -History $history -LastSuccess $LastSuccess -LastExitCode $LastExitCode
+    $durationMs = Get-DragonPetHistoryDurationMs -History $history
+
+    return [pscustomobject]@{
+        HistoryId        = if ($null -eq $history) { $null } else { $history.Id }
+        CommandLine      = if ($null -eq $history) { $null } else { $history.CommandLine }
+        CommandSucceeded = $commandSucceeded
+        DurationMs       = $durationMs
+        LastExitCode     = $LastExitCode
+        Context          = Get-DragonPetContext
+    }
+}
+
+function New-DragonPetPromptState {
+    param(
+        [AllowNull()]
+        [object] $LastHistoryId,
+
+        [AllowNull()]
+        [string] $LastContext
+    )
+
+    return [pscustomobject]@{
+        LastHistoryId = $LastHistoryId
+        LastContext   = $LastContext
+    }
+}
+
+function New-DragonPetPromptEvent {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Event
+    )
+
+    return [pscustomobject]@{
+        Name  = $Name
+        Event = $Event
+    }
+}
+
+function Get-DragonPetPromptTransition {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Snapshot,
+
+        [Parameter(Mandatory = $true)]
+        [object] $State
+    )
+
+    $events = New-Object System.Collections.Generic.List[object]
+    $nextHistoryId = $State.LastHistoryId
+    $nextContext = $State.LastContext
+
+    if ($null -ne $Snapshot.HistoryId -and $Snapshot.HistoryId -ne $State.LastHistoryId) {
+        $nextHistoryId = $Snapshot.HistoryId
+
+        if ($null -ne $Snapshot.CommandSucceeded) {
+            $event = Get-DragonPetCommandEvent `
+                -CommandLine $Snapshot.CommandLine `
+                -Succeeded ([bool] $Snapshot.CommandSucceeded) `
+                -DurationMs $Snapshot.DurationMs
+
+            if (-not [string]::IsNullOrWhiteSpace($event)) {
+                $events.Add((New-DragonPetPromptEvent -Name 'dragon_event' -Event $event))
+            }
+        }
+    }
+
+    if ($Snapshot.Context -ne $State.LastContext) {
+        $nextContext = $Snapshot.Context
+        $events.Add((New-DragonPetPromptEvent -Name 'dragon_context' -Event $Snapshot.Context))
+    }
+
+    return [pscustomobject]@{
+        Events = @($events.ToArray())
+        State  = New-DragonPetPromptState -LastHistoryId $nextHistoryId -LastContext $nextContext
+    }
+}
+
+function Publish-DragonPetPromptEvents {
+    param(
+        [Parameter()]
+        [object[]] $Events = @()
+    )
+
+    foreach ($event in @($Events)) {
+        Send-DragonPetWezTermVar -Name $event.Name -Value (New-DragonPetPayload -Event $event.Event)
+    }
+}
+
 function Invoke-DragonPetPromptHook {
     param(
-        [bool] $LastSuccess,
+        [AllowNull()]
+        [object] $LastSuccess,
+
         [object] $LastExitCode
     )
 
     try {
-        $history = Get-History -Count 1 -ErrorAction SilentlyContinue
+        $snapshot = New-DragonPetPromptSnapshot -LastSuccess $LastSuccess -LastExitCode $LastExitCode
+        $state = New-DragonPetPromptState -LastHistoryId $script:DragonPetLastHistoryId -LastContext $script:DragonPetLastContext
+        $transition = Get-DragonPetPromptTransition -Snapshot $snapshot -State $state
 
-        if ($null -ne $history -and $history.Id -ne $script:DragonPetLastHistoryId) {
-            $script:DragonPetLastHistoryId = $history.Id
+        $script:DragonPetLastHistoryId = $transition.State.LastHistoryId
+        $script:DragonPetLastContext = $transition.State.LastContext
 
-            $durationMs = 0
-
-            if ($null -ne $history.StartExecutionTime -and $null -ne $history.EndExecutionTime) {
-                $duration = $history.EndExecutionTime - $history.StartExecutionTime
-                $durationMs = [int]$duration.TotalMilliseconds
-            }
-
-            $event = Get-DragonPetCommandEvent `
-                -CommandLine $history.CommandLine `
-                -Succeeded $LastSuccess `
-                -DurationMs $durationMs
-
-            if (-not [string]::IsNullOrWhiteSpace($event)) {
-                Send-DragonPetWezTermVar -Name 'dragon_event' -Value (New-DragonPetPayload -Event $event)
-            }
-        }
-
-        $context = Get-DragonPetContext
-
-        if ($context -ne $script:DragonPetLastContext) {
-            $script:DragonPetLastContext = $context
-            Send-DragonPetWezTermVar -Name 'dragon_context' -Value (New-DragonPetPayload -Event $context)
-        }
+        Publish-DragonPetPromptEvents -Events $transition.Events
     }
     catch {
         Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
@@ -218,27 +396,26 @@ function Test-DragonPetPromptWrapper {
 }
 
 function Invoke-DragonPetPrompt {
-    $dragonPetLastSuccess = $?
-    $dragonPetLastExitCode = $LASTEXITCODE
-
-    try {
-        Invoke-DragonPetPromptHook -LastSuccess $dragonPetLastSuccess -LastExitCode $dragonPetLastExitCode
-    }
-    catch {
-        Write-DotfilesDebug -Component 'dragon-pet' -Message $_.Exception.Message
-    }
-
-    if ($null -ne $script:DragonPetPromptDelegate) {
-        try {
-            & $script:DragonPetPromptDelegate
-            return
+    # Capture status in the condition so the prompt delegate still observes the
+    # previous command's original $? and $LASTEXITCODE.
+    if ((($dragonPetLastSuccess = $?) -or $true) -and (($dragonPetLastExitCode = $LASTEXITCODE) -or $true)) {
+        if ($null -ne $script:DragonPetPromptDelegate) {
+            try {
+                $dragonPetPromptOutput = & $script:DragonPetPromptDelegate
+            }
+            catch {
+                Write-DotfilesDebug -Component 'dragon-pet' -Message "Prompt delegate failed: $($_.Exception.Message)"
+                $dragonPetPromptOutput = "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+            }
         }
-        catch {
-            Write-DotfilesDebug -Component 'dragon-pet' -Message "Prompt delegate failed: $($_.Exception.Message)"
+        else {
+            $dragonPetPromptOutput = "PS $($executionContext.SessionState.Path.CurrentLocation)> "
         }
     }
 
-    "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+    Invoke-DragonPetPromptHook -LastSuccess $dragonPetLastSuccess -LastExitCode $dragonPetLastExitCode
+
+    return $dragonPetPromptOutput
 }
 
 function Set-DragonPetPromptWrapper {
