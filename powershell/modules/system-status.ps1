@@ -12,6 +12,44 @@ function Test-DotfilesSystemStatusPublisherEnabled {
     return $true
 }
 
+function Get-DotfilesCpuTemperatureSnapshot {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ProbeScript
+    )
+
+    . $ProbeScript
+
+    return [pscustomobject]@{
+        Temperature = Get-DotfilesCpuTemperatureSample
+        Timestamp   = Get-Date -Format o
+        Source      = 'powershell'
+    }
+}
+
+function New-DotfilesCpuTemperaturePayload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Snapshot
+    )
+
+    if ($null -eq $Snapshot.Temperature) {
+        return ''
+    }
+
+    return "$($Snapshot.Temperature)|$($Snapshot.Timestamp)|$($Snapshot.Source)"
+}
+
+function Publish-DotfilesCpuTemperatureSnapshot {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Snapshot
+    )
+
+    $payload = New-DotfilesCpuTemperaturePayload -Snapshot $Snapshot
+    Set-DotfilesWezTermUserVar -Name 'dotfiles_cpu_temperature' -Value $payload
+}
+
 function Publish-DotfilesCpuTemperature {
     param(
         [Parameter(Mandatory = $true)]
@@ -19,17 +57,29 @@ function Publish-DotfilesCpuTemperature {
     )
 
     try {
-        . $ProbeScript
+        $snapshot = Get-DotfilesCpuTemperatureSnapshot -ProbeScript $ProbeScript
+        Publish-DotfilesCpuTemperatureSnapshot -Snapshot $snapshot
+    }
+    catch {
+        Write-DotfilesDebug -Component 'system-status' -Message $_.Exception.Message
+    }
+}
 
-        $temperature = Get-DotfilesCpuTemperatureSample
-        $payload = if ($null -eq $temperature) {
-            ''
-        }
-        else {
-            "$temperature|$(Get-Date -Format o)|powershell"
+function Invoke-DotfilesCpuTemperatureTimerElapsed {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Event
+    )
+
+    try {
+        $probe = $Event.MessageData.ProbeScript
+        $interval = [int] $Event.MessageData.IntervalSeconds
+
+        if ($Event.Sender.Interval -ne ($interval * 1000)) {
+            $Event.Sender.Interval = $interval * 1000
         }
 
-        Set-DotfilesWezTermUserVar -Name 'dotfiles_cpu_temperature' -Value $payload
+        Publish-DotfilesCpuTemperature -ProbeScript $probe
     }
     catch {
         Write-DotfilesDebug -Component 'system-status' -Message $_.Exception.Message
@@ -103,34 +153,7 @@ function Start-DotfilesSystemStatusPublisher {
             -SourceIdentifier 'Dotfiles.SystemStatus.CpuTemperature' `
             -MessageData $messageData `
             -Action {
-                try {
-                    $probe = $Event.MessageData.ProbeScript
-                    $interval = [int] $Event.MessageData.IntervalSeconds
-
-                    if ($Event.Sender.Interval -ne ($interval * 1000)) {
-                        $Event.Sender.Interval = $interval * 1000
-                    }
-
-                    . $probe
-
-                    $temperature = Get-DotfilesCpuTemperatureSample
-                    $payload = if ($null -eq $temperature) {
-                        ''
-                    }
-                    else {
-                        "$temperature|$(Get-Date -Format o)|powershell"
-                    }
-
-                    $escape = [char]27
-                    $bel = [char]7
-                    $encoded = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payload))
-                    [Console]::Out.Write($escape + "]1337;SetUserVar=dotfiles_cpu_temperature=" + $encoded + $bel)
-                }
-                catch {
-                    if ($env:DOTFILES_DEBUG -eq '1') {
-                        Write-Warning "dotfiles[system-status]: $($_.Exception.Message)"
-                    }
-                }
+                Invoke-DotfilesCpuTemperatureTimerElapsed -Event $Event
             }
 
         $global:DotfilesSystemStatusTimer = $timer

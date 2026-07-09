@@ -105,6 +105,47 @@ function Test-PowerShellSyntax {
     return $failedFiles
 }
 
+function Test-ExtensionManifest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Path
+    )
+
+    try {
+        $manifest = Read-DotfilesExtensionManifest -Path $Path
+        $diagnostics = @(Get-DotfilesExtensionManifestDiagnostics -Manifest $manifest -Path $Path)
+    }
+    catch {
+        return New-CheckResult -Name 'Extension manifest' -Status 'fail' -Detail $_.Exception.Message
+    }
+
+    $errors = @($diagnostics | Where-Object { $_.Severity -eq 'error' })
+    $warnings = @($diagnostics | Where-Object { $_.Severity -eq 'warn' })
+
+    if ($errors.Count -gt 0) {
+        $detail = @(
+            $errors |
+                Select-Object -First 8 |
+                ForEach-Object { "$($_.Path) [$($_.Code)]: $($_.Detail)" }
+        ) -join ' | '
+
+        return New-CheckResult -Name 'Extension manifest' -Status 'fail' -Detail $detail
+    }
+
+    if ($warnings.Count -gt 0) {
+        $detail = @(
+            $warnings |
+                Select-Object -First 8 |
+                ForEach-Object { "$($_.Path) [$($_.Code)]: $($_.Detail)" }
+        ) -join ' | '
+
+        return New-CheckResult -Name 'Extension manifest' -Status 'warn' -Detail $detail
+    }
+
+    return New-CheckResult -Name 'Extension manifest' -Status 'pass' -Detail "Validated $Path"
+}
+
 function Resolve-ProfilePathString {
     [CmdletBinding()]
     param(
@@ -952,6 +993,8 @@ if ($syntaxFailures.Count -eq 0) {
 else {
     Add-CheckResult -Results $results -Name 'PowerShell syntax' -Status 'fail' -Detail ($syntaxFailures -join ' | ')
 }
+
+$results.Add((Test-ExtensionManifest -Path (Join-Path $repoRoot 'dotfiles.extensions.json')))
 
 $moduleReferences = @(
     Get-ProfileDotSourceReferences -ProfilePath $paths.Source.PowerShellProfile

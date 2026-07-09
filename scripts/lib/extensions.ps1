@@ -63,11 +63,353 @@ function Read-DotfilesExtensionManifest {
         throw "Unable to read dotfiles extension manifest '$fullPath': $($_.Exception.Message)"
     }
 
-    if ($null -eq $manifest.extensions) {
-        throw "Dotfiles extension manifest does not contain an extensions array: $fullPath"
+    return $manifest
+}
+
+function New-DotfilesExtensionManifestDiagnostic {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('error', 'warn')]
+        [string] $Severity,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Code,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Path,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Detail
+    )
+
+    return [pscustomobject]@{
+        Severity = $Severity
+        Code     = $Code
+        Path     = $Path
+        Detail   = $Detail
+    }
+}
+
+function Add-DotfilesExtensionManifestDiagnostic {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Diagnostics,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('error', 'warn')]
+        [string] $Severity,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Code,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Path,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Detail
+    )
+
+    $Diagnostics.Add((New-DotfilesExtensionManifestDiagnostic -Severity $Severity -Code $Code -Path $Path -Detail $Detail))
+}
+
+function Test-DotfilesManifestObject {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        $Value
+    )
+
+    return $null -ne $Value -and $Value -is [pscustomobject]
+}
+
+function Test-DotfilesManifestArray {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        $Value
+    )
+
+    return $null -ne $Value -and $Value -is [System.Array]
+}
+
+function Test-DotfilesManifestNonEmptyString {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        $Value
+    )
+
+    return $Value -is [string] -and -not [string]::IsNullOrWhiteSpace($Value)
+}
+
+function Test-DotfilesManifestStringArray {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        $Value,
+
+        [Parameter()]
+        [switch] $RequireNonEmpty
+    )
+
+    if ($null -eq $Value -or (Test-DotfilesManifestObject -Value $Value)) {
+        return $false
     }
 
-    return $manifest
+    $items = @(ConvertTo-DotfilesArray -Value $Value)
+
+    if ($RequireNonEmpty -and $items.Count -eq 0) {
+        return $false
+    }
+
+    foreach ($item in $items) {
+        if (-not (Test-DotfilesManifestNonEmptyString -Value $item)) {
+            return $false
+        }
+    }
+
+    return $true
+}
+
+function Get-DotfilesManifestPropertyNames {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        $Object
+    )
+
+    if (-not (Test-DotfilesManifestObject -Value $Object)) {
+        return @()
+    }
+
+    return @($Object.PSObject.Properties | Select-Object -ExpandProperty Name)
+}
+
+function Get-DotfilesExtensionManifestDiagnostics {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Manifest,
+
+        [Parameter()]
+        [string] $Path = 'dotfiles.extensions.json'
+    )
+
+    $diagnostics = New-Object System.Collections.Generic.List[object]
+
+    if (-not (Test-DotfilesManifestObject -Value $Manifest)) {
+        Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'manifest-not-object' -Path '$' -Detail "Extension manifest must be a JSON object: $Path"
+        return @($diagnostics.ToArray())
+    }
+
+    if ($Manifest.version -ne 1) {
+        Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-version' -Path 'version' -Detail 'Manifest version must be 1.'
+    }
+
+    $profiles = Get-DotfilesObjectPropertyValue -Object $Manifest -Name 'profiles'
+    $extensions = Get-DotfilesObjectPropertyValue -Object $Manifest -Name 'extensions'
+    $extensionIds = [ordered]@{}
+    $extensionProfileCounts = @{}
+
+    if (-not (Test-DotfilesManifestObject -Value $profiles)) {
+        Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'profiles-not-object' -Path 'profiles' -Detail 'Manifest must contain a profiles object.'
+    }
+
+    if (-not (Test-DotfilesManifestArray -Value $extensions)) {
+        Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'extensions-not-array' -Path 'extensions' -Detail 'Manifest must contain an extensions array.'
+    }
+    else {
+        $extensionIndex = 0
+
+        foreach ($extension in @($extensions)) {
+            $extensionPath = "extensions[$extensionIndex]"
+
+            if (-not (Test-DotfilesManifestObject -Value $extension)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'extension-not-object' -Path $extensionPath -Detail 'Extension entry must be an object.'
+                $extensionIndex++
+                continue
+            }
+
+            $id = Get-DotfilesObjectPropertyValue -Object $extension -Name 'id'
+            $name = Get-DotfilesObjectPropertyValue -Object $extension -Name 'name'
+            $kind = Get-DotfilesObjectPropertyValue -Object $extension -Name 'kind'
+            $role = Get-DotfilesObjectPropertyValue -Object $extension -Name 'role'
+            $usedBy = Get-DotfilesObjectPropertyValue -Object $extension -Name 'usedBy'
+            $detect = Get-DotfilesObjectPropertyValue -Object $extension -Name 'detect'
+            $install = Get-DotfilesObjectPropertyValue -Object $extension -Name 'install'
+            $postInstall = Get-DotfilesObjectPropertyValue -Object $extension -Name 'postInstall'
+
+            if (-not (Test-DotfilesManifestNonEmptyString -Value $id)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'missing-extension-id' -Path "$extensionPath.id" -Detail 'Extension id must be a non-empty string.'
+            }
+            elseif ($id -notmatch '^[a-z0-9][a-z0-9-]*$') {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-extension-id' -Path "$extensionPath.id" -Detail "Extension id '$id' must match ^[a-z0-9][a-z0-9-]*$."
+            }
+            elseif ($extensionIds.Contains($id)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'duplicate-extension-id' -Path "$extensionPath.id" -Detail "Duplicate extension id '$id'."
+            }
+            else {
+                $extensionIds[$id] = $extension
+                $extensionProfileCounts[$id] = 0
+            }
+
+            if (-not (Test-DotfilesManifestNonEmptyString -Value $name)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'missing-extension-name' -Path "$extensionPath.name" -Detail 'Extension name must be a non-empty string.'
+            }
+
+            if ($kind -notin @('cli', 'powershell-module', 'capability')) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-extension-kind' -Path "$extensionPath.kind" -Detail "Extension kind must be one of: cli, powershell-module, capability."
+            }
+
+            if ($role -notin @('required', 'optional')) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-extension-role' -Path "$extensionPath.role" -Detail "Extension role must be one of: required, optional."
+            }
+
+            if (-not (Test-DotfilesManifestStringArray -Value $usedBy -RequireNonEmpty)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-used-by' -Path "$extensionPath.usedBy" -Detail 'usedBy must be a non-empty array of non-empty strings.'
+            }
+
+            if (-not (Test-DotfilesManifestObject -Value $detect)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'detect-not-object' -Path "$extensionPath.detect" -Detail 'detect must be an object.'
+            }
+            else {
+                $detectCommand = Get-DotfilesObjectPropertyValue -Object $detect -Name 'command'
+                $detectModule = Get-DotfilesObjectPropertyValue -Object $detect -Name 'module'
+                $detectProbe = Get-DotfilesObjectPropertyValue -Object $detect -Name 'probe'
+                $detectWingetPackage = Get-DotfilesObjectPropertyValue -Object $detect -Name 'wingetPackage'
+                $detectMethods = @(
+                    if (Test-DotfilesManifestNonEmptyString -Value $detectCommand) { 'command' }
+                    if (Test-DotfilesManifestNonEmptyString -Value $detectModule) { 'module' }
+                    if (Test-DotfilesManifestNonEmptyString -Value $detectProbe) { 'probe' }
+                )
+
+                if ($detectMethods.Count -ne 1) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-detect-methods' -Path "$extensionPath.detect" -Detail 'detect must define exactly one non-empty primary method: command, module, or probe.'
+                }
+
+                if ($kind -eq 'cli' -and -not (Test-DotfilesManifestNonEmptyString -Value $detectCommand)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'cli-detect-command-required' -Path "$extensionPath.detect.command" -Detail 'CLI extensions must use detect.command.'
+                }
+
+                if ($kind -eq 'powershell-module' -and -not (Test-DotfilesManifestNonEmptyString -Value $detectModule)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'module-detect-module-required' -Path "$extensionPath.detect.module" -Detail 'PowerShell module extensions must use detect.module.'
+                }
+
+                if ($kind -eq 'capability' -and -not (Test-DotfilesManifestNonEmptyString -Value $detectProbe)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'capability-detect-probe-required' -Path "$extensionPath.detect.probe" -Detail 'Capability extensions must use detect.probe.'
+                }
+
+                if ($null -ne $detectWingetPackage -and $detectWingetPackage -isnot [bool]) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-winget-package-detect' -Path "$extensionPath.detect.wingetPackage" -Detail 'detect.wingetPackage must be a boolean when present.'
+                }
+            }
+
+            if ($null -eq $install) {
+                if ($null -eq $postInstall) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'warn' -Code 'manual-extension-without-postinstall' -Path $extensionPath -Detail 'Extension has no install rule and no postInstall guidance.'
+                }
+            }
+            elseif (-not (Test-DotfilesManifestObject -Value $install)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'install-not-object' -Path "$extensionPath.install" -Detail 'install must be an object when present.'
+            }
+            else {
+                $installMethod = Get-DotfilesObjectPropertyValue -Object $install -Name 'method'
+                $installId = Get-DotfilesObjectPropertyValue -Object $install -Name 'id'
+                $installName = Get-DotfilesObjectPropertyValue -Object $install -Name 'name'
+
+                if ($installMethod -notin @('winget', 'powershell-module')) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-install-method' -Path "$extensionPath.install.method" -Detail "install.method must be one of: winget, powershell-module."
+                }
+
+                if ($installMethod -eq 'winget' -and -not (Test-DotfilesManifestNonEmptyString -Value $installId)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'winget-install-id-required' -Path "$extensionPath.install.id" -Detail 'winget install rules must define a non-empty id.'
+                }
+
+                if ($installMethod -eq 'powershell-module' -and -not (Test-DotfilesManifestNonEmptyString -Value $installName)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'powershell-module-install-name-required' -Path "$extensionPath.install.name" -Detail 'powershell-module install rules must define a non-empty name.'
+                }
+
+                if (
+                    (Test-DotfilesManifestObject -Value $detect) -and
+                    (Get-DotfilesObjectPropertyValue -Object $detect -Name 'wingetPackage') -eq $true -and
+                    -not ($kind -eq 'cli' -and $installMethod -eq 'winget')
+                ) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'winget-package-detect-not-supported' -Path "$extensionPath.detect.wingetPackage" -Detail 'detect.wingetPackage is only valid for CLI extensions installed through winget.'
+                }
+            }
+
+            if ($null -ne $postInstall -and -not (Test-DotfilesManifestStringArray -Value $postInstall -RequireNonEmpty)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-postinstall' -Path "$extensionPath.postInstall" -Detail 'postInstall must be a non-empty array of non-empty strings when present.'
+            }
+
+            $extensionIndex++
+        }
+    }
+
+    if (Test-DotfilesManifestObject -Value $profiles) {
+        foreach ($profileName in Get-DotfilesManifestPropertyNames -Object $profiles) {
+            $profilePath = "profiles.$profileName"
+            $profileIds = Get-DotfilesObjectPropertyValue -Object $profiles -Name $profileName
+
+            if (-not (Test-DotfilesManifestStringArray -Value $profileIds -RequireNonEmpty)) {
+                Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'invalid-profile' -Path $profilePath -Detail 'Profile must be a non-empty array of non-empty extension ids.'
+                continue
+            }
+
+            $seenProfileIds = @{}
+
+            foreach ($profileId in @($profileIds)) {
+                if (-not $extensionIds.Contains($profileId)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'error' -Code 'unknown-profile-extension' -Path $profilePath -Detail "Profile '$profileName' references unknown extension '$profileId'."
+                    continue
+                }
+
+                if ($seenProfileIds.ContainsKey($profileId)) {
+                    Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'warn' -Code 'duplicate-profile-extension' -Path $profilePath -Detail "Profile '$profileName' contains duplicate extension '$profileId'."
+                }
+                else {
+                    $seenProfileIds[$profileId] = $true
+                    $extensionProfileCounts[$profileId] = [int] $extensionProfileCounts[$profileId] + 1
+                }
+            }
+        }
+    }
+
+    foreach ($extensionId in @($extensionIds.Keys)) {
+        if ([int] $extensionProfileCounts[$extensionId] -eq 0) {
+            Add-DotfilesExtensionManifestDiagnostic -Diagnostics $diagnostics -Severity 'warn' -Code 'extension-not-in-profile' -Path "extensions.$extensionId" -Detail "Extension '$extensionId' is not included in any profile."
+        }
+    }
+
+    return @($diagnostics.ToArray())
+}
+
+function Assert-DotfilesExtensionManifestValid {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Manifest,
+
+        [Parameter()]
+        [string] $Path = 'dotfiles.extensions.json'
+    )
+
+    $diagnostics = @(Get-DotfilesExtensionManifestDiagnostics -Manifest $Manifest -Path $Path)
+    $errors = @($diagnostics | Where-Object { $_.Severity -eq 'error' })
+
+    if ($errors.Count -gt 0) {
+        $details = @($errors | Select-Object -First 8 | ForEach-Object { "$($_.Path): $($_.Detail)" })
+        throw "Dotfiles extension manifest is invalid: $($details -join ' | ')"
+    }
+
+    return $diagnostics
 }
 
 function Get-DotfilesExtensionCatalog {
@@ -80,17 +422,10 @@ function Get-DotfilesExtensionCatalog {
     $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RepositoryRoot)
     $manifestPath = Join-Path $root 'dotfiles.extensions.json'
     $manifest = Read-DotfilesExtensionManifest -Path $manifestPath
+    Assert-DotfilesExtensionManifestValid -Manifest $manifest -Path $manifestPath | Out-Null
     $byId = @{}
 
     foreach ($extension in @(ConvertTo-DotfilesArray -Value $manifest.extensions)) {
-        if ([string]::IsNullOrWhiteSpace($extension.id)) {
-            throw "Dotfiles extension manifest contains an extension without id: $manifestPath"
-        }
-
-        if ($byId.ContainsKey($extension.id)) {
-            throw "Dotfiles extension manifest contains duplicate extension id '$($extension.id)': $manifestPath"
-        }
-
         $byId[$extension.id] = $extension
     }
 
