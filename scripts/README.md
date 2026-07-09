@@ -173,7 +173,14 @@ PowerShell profile не заменяется symlink-ом. Установщик 
 
 ### Runtime PowerShell Profile
 
-`powershell\Microsoft.PowerShell_profile.ps1` загружает профиль как набор небольших модулей из `powershell\modules`.
+`powershell\Microsoft.PowerShell_profile.ps1` является тонким entrypoint-ом. Он dot-source'ит `powershell\modules\profile-loader.ps1`, а loader строит декларативный список profile modules и загружает их с явной политикой ошибок.
+
+Required modules:
+
+- `session.ps1` - session guards, debug output и общие helpers.
+- `paths.ps1` - runtime source path contract.
+
+Остальные modules считаются optional: ошибка их загрузки не должна ломать shell. Результаты последней загрузки доступны в `$global:DotfilesProfileLoadResults` со статусами `loaded`, `missing`, `failed` или `skipped`.
 
 Startup splash находится в `powershell\modules\splash.ps1`. Он показывает трехсекундную интерактивную fullscreen-заставку `至尊 / G U S T A V O` с геральдическими драконьими печатями, спокойными регалиями и горизонтальными акцентами вокруг титула. Кадры центрируются по текущему размеру окна терминала, после анимации курсор возвращается на нижнюю строку для prompt.
 

@@ -368,6 +368,21 @@ function Get-ProfileDotSourceReferences {
             continue
         }
 
+        if (
+            $pathAst -is [System.Management.Automation.Language.VariableExpressionAst] -and
+            $pathAst.VariablePath.UserPath -eq 'profileLoadScript'
+        ) {
+            [pscustomobject]@{
+                Line         = $command.Extent.StartLineNumber
+                RelativePath = '$profileLoadScript'
+                FullPath     = $null
+                Exists       = $true
+                Supported    = $true
+                Detail       = 'Profile loader scriptblock invocation.'
+            }
+            continue
+        }
+
         $pathResult = Resolve-ProfileDotSourcePathAst -Ast $pathAst -KnownVariables $knownVariables -ProfileRoot $profileRoot
 
         [pscustomobject]@{
@@ -384,6 +399,63 @@ function Get-ProfileDotSourceReferences {
             Detail       = $pathResult.Detail
         }
     }
+}
+
+function Get-ProfileLoaderModuleReferences {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $ProfilePath
+    )
+
+    $profileFullPath = Resolve-DotfilesFullPath -Path $ProfilePath
+    $profileRoot = Split-Path -Parent $profileFullPath
+    $loaderPath = Join-Path $profileRoot 'modules\profile-loader.ps1'
+
+    if (-not (Test-Path -LiteralPath $loaderPath)) {
+        return @(
+            [pscustomobject]@{
+                Line         = 0
+                RelativePath = 'modules\profile-loader.ps1'
+                FullPath     = $loaderPath
+                Exists       = $false
+                Supported    = $true
+                Detail       = 'Profile loader file is missing.'
+            }
+        )
+    }
+
+    try {
+        . $loaderPath
+        $specs = @(Get-DotfilesProfileModuleSpecs)
+    }
+    catch {
+        return @(
+            [pscustomobject]@{
+                Line         = 0
+                RelativePath = 'modules\profile-loader.ps1'
+                FullPath     = $loaderPath
+                Exists       = $false
+                Supported    = $false
+                Detail       = "Cannot read profile loader module specs: $($_.Exception.Message)"
+            }
+        )
+    }
+
+    return @(
+        foreach ($spec in $specs) {
+            $fullPath = Resolve-ProfilePathString -Path $spec.RelativePath -ProfileRoot $profileRoot
+
+            [pscustomobject]@{
+                Line         = 0
+                RelativePath = $spec.RelativePath
+                FullPath     = $fullPath
+                Exists       = Test-Path -LiteralPath $fullPath
+                Supported    = $true
+                Detail       = "Declared by modules\profile-loader.ps1 as '$($spec.Name)'."
+            }
+        }
+    )
 }
 
 function Invoke-CpuTemperatureProbe {
@@ -821,7 +893,10 @@ else {
     Add-CheckResult -Results $results -Name 'PowerShell syntax' -Status 'fail' -Detail ($syntaxFailures -join ' | ')
 }
 
-$moduleReferences = @(Get-ProfileDotSourceReferences -ProfilePath $paths.Source.PowerShellProfile)
+$moduleReferences = @(
+    Get-ProfileDotSourceReferences -ProfilePath $paths.Source.PowerShellProfile
+    Get-ProfileLoaderModuleReferences -ProfilePath $paths.Source.PowerShellProfile
+)
 $unsupportedModules = @($moduleReferences | Where-Object { -not $_.Supported })
 $missingModules = @($moduleReferences | Where-Object { $_.Supported -and -not $_.Exists })
 
