@@ -9,6 +9,7 @@ Windows terminal dotfiles for PowerShell 7, WezTerm, and Oh My Posh.
 - Oh My Posh theme
 - Install, bootstrap, uninstall, inventory, and check scripts
 - Extension manifest for CLI tools and PowerShell modules
+- Configurable command aliases in `powershell\aliases.json`
 - Terminal UI and ASCII art assets
 
 ## Quick Start
@@ -39,6 +40,27 @@ pwsh -NoLogo -NoProfile -File scripts\inventory.ps1
 ```
 
 Use `-NoProfile` for maintenance commands so the current user profile does not affect script behavior.
+
+## Command Aliases
+
+Short daily commands are configured in `powershell\aliases.json`.
+Each entry maps a `Name` to a PowerShell command plus optional fixed
+`Arguments`. Extra arguments typed after the alias are forwarded to the command.
+
+Example:
+
+```json
+{
+  "Name": "dev",
+  "Command": "Set-Location",
+  "Arguments": ["D:/Development/projects"]
+}
+```
+
+The profile registers these as functions instead of plain PowerShell aliases
+because functions can carry arguments. Supported path tokens in arguments:
+`{DotfilesRoot}`, `{PowerShell}`, `{Scripts}`, `{WezTerm}`, `{OhMyPosh}`,
+and `{Home}`.
 
 ## Installation
 
@@ -96,4 +118,5 @@ ascii-arts/                 Terminal UI text assets
 media/                      Media assets used by terminal configs
 dotfiles.paths              Source path contract
 dotfiles.extensions.json    Extension manifest
+powershell/aliases.json     Configurable command aliases
 ```

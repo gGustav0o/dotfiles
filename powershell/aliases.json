@@ -1,0 +1,12 @@
+{
+  "Aliases": [
+    {
+      "Name": "dev",
+      "Command": "Set-Location",
+      "Arguments": [
+        "D:/Development/projects"
+      ],
+      "Description": "Go to the development projects directory."
+    }
+  ]
+}

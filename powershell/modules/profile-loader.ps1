@@ -50,6 +50,7 @@ function Get-DotfilesProfileModuleSpecs {
         New-DotfilesProfileModuleSpec -Name 'psreadline' -RelativePath 'modules\psreadline.ps1'
         New-DotfilesProfileModuleSpec -Name 'terminal-icons' -RelativePath 'modules\terminal-icons.ps1'
         New-DotfilesProfileModuleSpec -Name 'convenience' -RelativePath 'modules\convenience.ps1'
+        New-DotfilesProfileModuleSpec -Name 'aliases' -RelativePath 'modules\aliases.ps1'
         New-DotfilesProfileModuleSpec -Name 'unix-like' -RelativePath 'modules\unix-like.ps1'
         New-DotfilesProfileModuleSpec -Name 'oh-my-posh' -RelativePath 'modules\oh-my-posh.ps1'
         New-DotfilesProfileModuleSpec -Name 'dragon-pet-events' -RelativePath 'modules\dragon-pet-events.ps1'
