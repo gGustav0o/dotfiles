@@ -19,6 +19,7 @@ These commands are loaded by the PowerShell profile:
 | `which <name>` | Show command resolution details: name, command type, source, and version. |
 | `grep <pattern> [path]` | Search with `rg` when available; falls back to `Select-String`. |
 | `ls`, `ll`, `la`, `lt` | Use `eza` when available; `ll` and `la` fall back to `Get-ChildItem`. |
+| `vsdev [-Arch x64] [-HostArch x64]` | Enter Visual Studio Developer PowerShell in the current shell without changing directory. |
 | `pet [status/on/off/toggle/wake/happy/eat/fire/spark/panic]` | Inspect, enable, disable, toggle, or trigger the WezTerm dragon pet. |
 | `pet-on`, `pet-off`, `pet-toggle` | Short aliases for the common dragon pet toggles. |
 
