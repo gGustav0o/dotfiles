@@ -10,6 +10,7 @@ These commands are loaded by the PowerShell profile:
 | --- | --- |
 | `c` | Clear the terminal screen. |
 | `reload-profile` | Reload the active PowerShell profile. |
+| `reload-env` / `reload-terminal` | Reload persisted Machine/User environment variables in the current shell while preserving process-local changes. Use `-Force` to discard local environment overrides. |
 | `edit-profile` | Open the active PowerShell profile in `$env:EDITOR`, `$env:VISUAL`, `nano`, or `notepad`. |
 | `edit-wezterm` | Open the active WezTerm config in the same editor lookup order. |
 | `ritual [-TickMs <25-2000>] [-Force] [-FrameLimit <0-100000>]` | Run the terminal ritual animation. |

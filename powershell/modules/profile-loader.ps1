@@ -44,6 +44,7 @@ function Get-DotfilesProfileModuleSpecs {
 
     return @(
         New-DotfilesProfileModuleSpec -Name 'session' -RelativePath 'modules\session.ps1' -Required
+        New-DotfilesProfileModuleSpec -Name 'environment' -RelativePath 'modules\environment.ps1' -Required
         New-DotfilesProfileModuleSpec -Name 'paths' -RelativePath 'modules\paths.ps1' -Required
         New-DotfilesProfileModuleSpec -Name 'system-status' -RelativePath 'modules\system-status.ps1'
         New-DotfilesProfileModuleSpec -Name 'encoding' -RelativePath 'modules\encoding.ps1'
