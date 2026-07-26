@@ -368,6 +368,7 @@ function Test-AgentVcpkgTool {
         [object] $Spec
     )
 
+    $metadata = Get-AgentToolSpecResultMetadata -Spec $Spec
     $result = Test-AgentCommandTool -Spec $Spec
 
     if ($result.Status -ne 'found') {
