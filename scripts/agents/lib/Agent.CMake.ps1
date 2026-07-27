@@ -13,18 +13,31 @@ function Test-AgentJsonFile {
         return [pscustomobject]@{
             Exists = $false
             Valid = $false
+            IsArray = $false
             Count = 0
             Detail = 'File is missing.'
         }
     }
 
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return [pscustomobject]@{
+            Exists = $true
+            Valid = $false
+            IsArray = $false
+            Count = 0
+            Detail = 'Path exists but is not a file.'
+        }
+    }
+
     try {
-        $value = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-        $count = if ($value -is [System.Array]) { $value.Count } else { 1 }
+        $value = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop | ConvertFrom-Json -NoEnumerate -ErrorAction Stop
+        $isArray = $value -is [System.Array]
+        $count = if ($isArray) { $value.Count } elseif ($null -eq $value) { 0 } else { 1 }
 
         return [pscustomobject]@{
             Exists = $true
             Valid = $true
+            IsArray = $isArray
             Count = $count
             Detail = "Valid JSON; entries=$count."
         }
@@ -33,9 +46,75 @@ function Test-AgentJsonFile {
         return [pscustomobject]@{
             Exists = $true
             Valid = $false
+            IsArray = $false
             Count = 0
             Detail = "Invalid JSON: $($_.Exception.Message)"
         }
+    }
+}
+
+function Test-AgentCompileCommandsFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Path
+    )
+
+    $state = Test-AgentJsonFile -Path $Path
+
+    if (-not $state.Exists) {
+        return [pscustomobject]@{
+            Exists = $false
+            Valid = $false
+            Ready = $false
+            Count = 0
+            Path = $Path
+            Detail = 'File is missing.'
+        }
+    }
+
+    if (-not $state.Valid) {
+        return [pscustomobject]@{
+            Exists = $true
+            Valid = $false
+            Ready = $false
+            Count = 0
+            Path = $Path
+            Detail = $state.Detail
+        }
+    }
+
+    if (-not $state.IsArray) {
+        return [pscustomobject]@{
+            Exists = $true
+            Valid = $true
+            Ready = $false
+            Count = $state.Count
+            Path = $Path
+            Detail = 'Expected compile_commands.json to be a JSON array.'
+        }
+    }
+
+    return [pscustomobject]@{
+        Exists = $true
+        Valid = $true
+        Ready = $state.Count -gt 0
+        Count = $state.Count
+        Path = $Path
+        Detail = if ($state.Count -gt 0) { "Valid compile_commands.json; entries=$($state.Count)." } else { 'compile_commands.json is empty.' }
+    }
+}
+
+function Get-AgentCompileCommandsPaths {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    return [pscustomobject]@{
+        Generated = Join-Path $RepositoryRoot 'build\code-intel\compile_commands.json'
+        Root = Join-Path $RepositoryRoot 'compile_commands.json'
     }
 }
 
@@ -50,10 +129,9 @@ function Get-AgentCMakeCodeIntelDoctorResult {
     )
 
     $buildDirectory = Join-Path $RepositoryRoot 'build\code-intel'
-    $generatedDatabase = Join-Path $buildDirectory 'compile_commands.json'
-    $rootDatabase = Join-Path $RepositoryRoot 'compile_commands.json'
-    $generatedState = Test-AgentJsonFile -Path $generatedDatabase
-    $rootState = Test-AgentJsonFile -Path $rootDatabase
+    $paths = Get-AgentCompileCommandsPaths -RepositoryRoot $RepositoryRoot
+    $generatedState = Test-AgentCompileCommandsFile -Path $paths.Generated
+    $rootState = Test-AgentCompileCommandsFile -Path $paths.Root
     $results = New-Object System.Collections.Generic.List[object]
 
     $results.Add((New-AgentRepositoryDoctorResult `
@@ -67,17 +145,17 @@ function Get-AgentCMakeCodeIntelDoctorResult {
     $results.Add((New-AgentRepositoryDoctorResult `
         -Id 'generated-compile-commands' `
         -Name 'Generated compile_commands' `
-        -Status $(if (-not $IsCMakeProject) { 'not-applicable' } elseif (-not $generatedState.Exists) { 'missing' } elseif ($generatedState.Valid -and $generatedState.Count -gt 0) { 'found' } else { 'fail' }) `
+        -Status $(if (-not $IsCMakeProject) { 'not-applicable' } elseif (-not $generatedState.Exists) { 'missing' } elseif ($generatedState.Ready) { 'found' } else { 'fail' }) `
         -Detail $generatedState.Detail `
-        -Path $generatedDatabase `
+        -Path $paths.Generated `
         -Recommendation $(if ($IsCMakeProject -and -not $generatedState.Exists) { 'Run configure before relying on clangd/Serena.' } else { '' })))
 
     $results.Add((New-AgentRepositoryDoctorResult `
         -Id 'root-compile-commands' `
         -Name 'Root compile_commands' `
-        -Status $(if (-not $IsCMakeProject) { 'not-applicable' } elseif (-not $rootState.Exists) { 'missing' } elseif ($rootState.Valid -and $rootState.Count -gt 0) { 'found' } else { 'fail' }) `
+        -Status $(if (-not $IsCMakeProject) { 'not-applicable' } elseif (-not $rootState.Exists) { 'missing' } elseif ($rootState.Ready) { 'found' } else { 'fail' }) `
         -Detail $rootState.Detail `
-        -Path $rootDatabase `
+        -Path $paths.Root `
         -Recommendation $(if ($IsCMakeProject -and -not $rootState.Exists) { 'Copy build/code-intel/compile_commands.json to the repository root after configure.' } else { '' })))
 
     return @($results.ToArray())
@@ -273,6 +351,189 @@ function Get-AgentCodeIntelPresetPlan {
         Target = $presetsPath
         Detail = 'Existing code-intel presets look compatible.'
         Command = ''
+    }
+}
+
+function Test-AgentCodeIntelConfigurePresetReady {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot,
+
+        [Parameter()]
+        [bool] $RequiresVcpkg = $false
+    )
+
+    $presetsPath = Join-Path $RepositoryRoot 'CMakePresets.json'
+
+    if (-not (Test-Path -LiteralPath $presetsPath)) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = 'CMakePresets.json is missing. Run agent-repo ensure-presets first.'
+        }
+    }
+
+    try {
+        $presetFile = Get-Content -LiteralPath $presetsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "CMakePresets.json is not valid JSON: $($_.Exception.Message)"
+        }
+    }
+
+    $configurePreset = Get-AgentCMakeNamedPreset -PresetFile $presetFile -CollectionName 'configurePresets' -Name 'code-intel'
+
+    if ($null -eq $configurePreset) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = 'The code-intel configure preset is missing. Run agent-repo ensure-presets first.'
+        }
+    }
+
+    $compatibility = Test-AgentCodeIntelConfigurePresetCompatible -Preset $configurePreset -RequiresVcpkg:$RequiresVcpkg
+
+    if (-not $compatibility.Compatible) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "The code-intel configure preset is not compatible: $($compatibility.Issues -join '; ')."
+        }
+    }
+
+    return [pscustomobject]@{
+        Ready = $true
+        Target = $presetsPath
+        Detail = 'The code-intel configure preset is ready.'
+    }
+}
+
+function Test-AgentGeneratedCompileCommands {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $paths = Get-AgentCompileCommandsPaths -RepositoryRoot $RepositoryRoot
+    $state = Test-AgentCompileCommandsFile -Path $paths.Generated
+
+    return [pscustomobject]@{
+        Exists = $state.Exists
+        Valid = $state.Valid
+        Ready = $state.Ready
+        Count = $state.Count
+        Path = $paths.Generated
+        Detail = $state.Detail
+    }
+}
+
+function Get-AgentCompileCommandsPublishState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $paths = Get-AgentCompileCommandsPaths -RepositoryRoot $RepositoryRoot
+    $generated = Test-AgentCompileCommandsFile -Path $paths.Generated
+    $root = Test-AgentCompileCommandsFile -Path $paths.Root
+    $sameContent = $false
+
+    if (
+        $generated.Exists -and
+        $root.Exists -and
+        (Test-Path -LiteralPath $paths.Generated -PathType Leaf) -and
+        (Test-Path -LiteralPath $paths.Root -PathType Leaf)
+    ) {
+        $generatedHash = Get-FileHash -LiteralPath $paths.Generated -Algorithm SHA256
+        $rootHash = Get-FileHash -LiteralPath $paths.Root -Algorithm SHA256
+        $sameContent = $generatedHash.Hash -eq $rootHash.Hash
+    }
+
+    return [pscustomobject]@{
+        Generated = $generated
+        Root = $root
+        SameContent = $sameContent
+        Source = $paths.Generated
+        Target = $paths.Root
+    }
+}
+
+function Copy-AgentCompileCommandsToRoot {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $state = Get-AgentCompileCommandsPublishState -RepositoryRoot $RepositoryRoot
+    $commandLine = 'Copy-Item build\code-intel\compile_commands.json compile_commands.json -Force'
+
+    if (-not $state.Generated.Ready) {
+        return [pscustomobject]@{
+            Id = 'publish-compile-commands'
+            Status = 'blocked'
+            Target = $state.Target
+            Detail = "Generated compile_commands.json is not ready: $($state.Generated.Detail)"
+            Command = $commandLine
+            Source = $state.Source
+            Entries = $state.Generated.Count
+        }
+    }
+
+    if ($state.Root.Ready -and $state.SameContent) {
+        return [pscustomobject]@{
+            Id = 'publish-compile-commands'
+            Status = 'skipped'
+            Target = $state.Target
+            Detail = "Repository root compile_commands.json is already up to date; entries=$($state.Root.Count)."
+            Command = $commandLine
+            Source = $state.Source
+            Entries = $state.Root.Count
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($state.Target, 'Publish generated compile_commands.json to repository root')) {
+        return [pscustomobject]@{
+            Id = 'publish-compile-commands'
+            Status = 'would-apply'
+            Target = $state.Target
+            Detail = "Would copy generated compile_commands.json to repository root; entries=$($state.Generated.Count)."
+            Command = $commandLine
+            Source = $state.Source
+            Entries = $state.Generated.Count
+        }
+    }
+
+    Copy-Item -LiteralPath $state.Source -Destination $state.Target -Force
+
+    $updated = Get-AgentCompileCommandsPublishState -RepositoryRoot $RepositoryRoot
+
+    if ($updated.Root.Ready -and $updated.SameContent) {
+        return [pscustomobject]@{
+            Id = 'publish-compile-commands'
+            Status = 'applied'
+            Target = $updated.Target
+            Detail = "Published compile_commands.json to repository root; entries=$($updated.Root.Count)."
+            Command = $commandLine
+            Source = $updated.Source
+            Entries = $updated.Root.Count
+        }
+    }
+
+    return [pscustomobject]@{
+        Id = 'publish-compile-commands'
+        Status = 'failed'
+        Target = $updated.Target
+        Detail = "Copied compile_commands.json, but verification failed: $($updated.Root.Detail)"
+        Command = $commandLine
+        Source = $updated.Source
+        Entries = $updated.Root.Count
     }
 }
 
@@ -505,5 +766,79 @@ function Set-AgentCodeIntelPresetsFile {
         Status = if ($WhatIfPreference) { 'would-apply' } else { 'applied' }
         Target = $presetsPath
         Detail = if ($PlanStatus -eq 'would-create') { 'CMakePresets.json created with code-intel presets.' } else { 'CMakePresets.json merged with code-intel presets.' }
+    }
+}
+
+function Invoke-AgentCMakeConfigureCodeIntel {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $buildDirectory = Join-Path $RepositoryRoot 'build\code-intel'
+    $commandLine = 'cmake --preset code-intel'
+    $cmake = Get-Command cmake -ErrorAction SilentlyContinue
+
+    if ($null -eq $cmake) {
+        return [pscustomobject]@{
+            Id = 'cmake-configure'
+            Status = 'failed'
+            Target = $buildDirectory
+            Detail = 'cmake is not available on PATH.'
+            Command = $commandLine
+            CompileCommandsPath = Join-Path $buildDirectory 'compile_commands.json'
+            CompileCommandsStatus = 'missing'
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+        return [pscustomobject]@{
+            Id = 'cmake-configure'
+            Status = 'would-apply'
+            Target = $buildDirectory
+            Detail = 'Would run CMake configure with the code-intel preset.'
+            Command = $commandLine
+            CompileCommandsPath = Join-Path $buildDirectory 'compile_commands.json'
+            CompileCommandsStatus = 'not-checked'
+        }
+    }
+
+    Push-Location $RepositoryRoot
+
+    try {
+        $result = Invoke-DotfilesExternalCommand `
+            -FilePath $cmake.Source `
+            -ArgumentList @('--preset', 'code-intel') `
+            -OutputMode Inherit `
+            -TimeoutSeconds 1800
+    }
+    finally {
+        Pop-Location
+    }
+
+    if ($result.TimedOut -or $result.ExitCode -ne 0) {
+        return [pscustomobject]@{
+            Id = 'cmake-configure'
+            Status = 'failed'
+            Target = $buildDirectory
+            Detail = "cmake configure failed with exit code $($result.ExitCode)."
+            Command = $commandLine
+            CompileCommandsPath = Join-Path $buildDirectory 'compile_commands.json'
+            CompileCommandsStatus = 'not-checked'
+        }
+    }
+
+    $database = Test-AgentGeneratedCompileCommands -RepositoryRoot $RepositoryRoot
+    $databaseStatus = if ($database.Ready) { 'found' } else { 'missing' }
+
+    return [pscustomobject]@{
+        Id = 'cmake-configure'
+        Status = if ($databaseStatus -eq 'found') { 'applied' } else { 'failed' }
+        Target = $buildDirectory
+        Detail = if ($databaseStatus -eq 'found') { "CMake configure completed; generated compile_commands entries=$($database.Count)." } else { "CMake configure completed, but generated compile_commands.json is not ready: $($database.Detail)" }
+        Command = $commandLine
+        CompileCommandsPath = $database.Path
+        CompileCommandsStatus = $databaseStatus
     }
 }

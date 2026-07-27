@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'init-cpp')]
+    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -159,13 +159,18 @@ function Get-AgentRepoNextStep {
         return 'Next step: C++/CMake onboarding is not applicable until CMakeLists.txt exists.'
     }
 
+    $generatedDatabase = @($AllResults | Where-Object { $_.Id -eq 'generated-compile-commands' } | Select-Object -First 1)
     $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
 
     if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
         return "Next step: repository already has compile_commands.json; later use agent-repo before-task -Path `"$($RepositoryDoctor.RepositoryRoot)`" or refresh code-intel if CMake changed."
     }
 
-    return "Next step: run agent-repo init-cpp -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then run it without -WhatIf to apply the implemented cmake-presets step."
+    if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
+        return "Next step: run agent-repo publish-compile-commands -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf."
+    }
+
+    return "Next step: run agent-repo ensure-presets -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then run configure after presets are ready."
 }
 
 function Get-AgentRepoDoctorSnapshot {
@@ -242,22 +247,13 @@ switch ($Command) {
             -HostSummary $snapshot.HostSummary `
             -DoctorResults $snapshot.Results)
         $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
-        $applyResults = @()
-
-        if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoInitCppPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$WhatIfPreference)
-        }
 
         if ($Json) {
             [pscustomobject]@{
                 RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
                 TargetPath = $snapshot.RepositoryDoctor.TargetPath
-                AppliedStepScope = 'cmake-presets'
+                PlanningOnly = $true
                 Steps = $plan
-                ApplyResults = $applyResults
             } | ConvertTo-Json -Depth 6
         }
         else {
@@ -270,6 +266,54 @@ switch ($Command) {
                     'would-run' = [System.ConsoleColor]::DarkYellow
                     'would-create' = [System.ConsoleColor]::DarkYellow
                     'would-merge' = [System.ConsoleColor]::DarkYellow
+                    'would-copy' = [System.ConsoleColor]::DarkYellow
+                    skipped = [System.ConsoleColor]::DarkGray
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            Write-Host ''
+            Write-Host 'Planning only: init-cpp does not modify files or run commands.'
+            Write-Host 'Apply the first step with: agent-repo ensure-presets -Path <repo>'
+        }
+
+        if ($blocked.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'ensure-presets' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoEnsurePresetsPlan -RepositoryDoctor $snapshot.RepositoryDoctor)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoEnsurePresetsPlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "CMake presets plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail `
+                -StatusForegroundColors @{
+                    'would-create' = [System.ConsoleColor]::DarkYellow
+                    'would-merge' = [System.ConsoleColor]::DarkYellow
                     skipped = [System.ConsoleColor]::DarkGray
                     blocked = [System.ConsoleColor]::Red
                 } `
@@ -277,7 +321,7 @@ switch ($Command) {
 
             if ($applyResults.Count -gt 0) {
                 Write-Host ''
-                Write-Host 'Applied steps'
+                Write-Host 'Apply results'
                 Write-DotfilesResultTable `
                     -Results $applyResults `
                     -Columns Id, Status, Target, Detail `
@@ -289,12 +333,131 @@ switch ($Command) {
                     } `
                     -ErrorStatuses @('blocked')
             }
-
-            Write-Host ''
-            Write-Host 'Execution scope: only the cmake-presets step is implemented. Later steps remain planning-only.'
         }
 
-        if ($blocked.Count -gt 0) {
+        $failed = @($applyResults | Where-Object { $_.Status -eq 'blocked' })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'configure' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoConfigurePlan `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoConfigurePlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "CMake configure plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail, Command `
+                -StatusForegroundColors @{
+                    'would-run' = [System.ConsoleColor]::DarkYellow
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            if ($applyResults.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'Configure results'
+                Write-DotfilesResultTable `
+                    -Results $applyResults `
+                    -Columns Id, Status, Target, Detail, CompileCommandsStatus `
+                    -StatusForegroundColors @{
+                        applied = [System.ConsoleColor]::Green
+                        'would-apply' = [System.ConsoleColor]::DarkYellow
+                        failed = [System.ConsoleColor]::Red
+                        blocked = [System.ConsoleColor]::Red
+                    } `
+                    -ErrorStatuses @('failed', 'blocked')
+            }
+        }
+
+        $failed = @($applyResults | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'publish-compile-commands' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $snapshot.RepositoryDoctor)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoPublishCompileCommandsPlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "Compile commands publish plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail, Command `
+                -StatusForegroundColors @{
+                    'would-copy' = [System.ConsoleColor]::DarkYellow
+                    skipped = [System.ConsoleColor]::DarkGray
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            if ($applyResults.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'Publish results'
+                Write-DotfilesResultTable `
+                    -Results $applyResults `
+                    -Columns Id, Status, Target, Detail, Entries `
+                    -StatusForegroundColors @{
+                        applied = [System.ConsoleColor]::Green
+                        'would-apply' = [System.ConsoleColor]::DarkYellow
+                        skipped = [System.ConsoleColor]::DarkGray
+                        failed = [System.ConsoleColor]::Red
+                        blocked = [System.ConsoleColor]::Red
+                    } `
+                    -ErrorStatuses @('failed', 'blocked')
+            }
+        }
+
+        $failed = @($applyResults | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
             exit 1
         }
 

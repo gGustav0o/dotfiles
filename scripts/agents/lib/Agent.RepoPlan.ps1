@@ -9,7 +9,7 @@ function New-AgentRepoPlanStep {
         [string] $Id,
 
         [Parameter(Mandatory = $true)]
-        [ValidateSet('would-run', 'would-create', 'would-merge', 'skipped', 'blocked')]
+        [ValidateSet('would-run', 'would-create', 'would-merge', 'would-copy', 'skipped', 'blocked')]
         [string] $Status,
 
         [Parameter()]
@@ -73,6 +73,16 @@ function Get-AgentRepoInitCppPlan {
         return @($steps.ToArray())
     }
 
+    foreach ($step in Get-AgentRepoEnsurePresetsPlan -RepositoryDoctor $RepositoryDoctor) {
+        $steps.Add($step)
+    }
+
+    $cmakePresetsStep = Get-AgentRepoPlanStepById -Plan @($steps.ToArray()) -Id 'cmake-presets'
+
+    if ($cmakePresetsStep.Count -gt 0 -and $cmakePresetsStep[0].Status -eq 'blocked') {
+        return @($steps.ToArray())
+    }
+
     if (-not $HostSummary.Ready) {
         $steps.Add((New-AgentRepoPlanStep `
             -Id 'host-tools' `
@@ -81,22 +91,6 @@ function Get-AgentRepoInitCppPlan {
             -Detail $HostSummary.Summary.Detail `
             -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'))
 
-        return @($steps.ToArray())
-    }
-
-    $presetPlan = Get-AgentCodeIntelPresetPlan `
-        -RepositoryRoot $repositoryRoot `
-        -IsCMakeProject:$RepositoryDoctor.Shape.HasCMakeLists `
-        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest
-
-    $steps.Add((New-AgentRepoPlanStep `
-        -Id 'cmake-presets' `
-        -Status $presetPlan.Status `
-        -Target $presetPlan.Target `
-        -Detail $presetPlan.Detail `
-        -Command $presetPlan.Command))
-
-    if ($presetPlan.Status -eq 'blocked') {
         return @($steps.ToArray())
     }
 
@@ -109,7 +103,7 @@ function Get-AgentRepoInitCppPlan {
 
     $steps.Add((New-AgentRepoPlanStep `
         -Id 'copy-compile-commands' `
-        -Status 'would-run' `
+        -Status 'would-copy' `
         -Target (Join-Path $repositoryRoot 'compile_commands.json') `
         -Detail 'Would copy build/code-intel/compile_commands.json to repository root after configure.' `
         -Command 'Copy-Item build\code-intel\compile_commands.json compile_commands.json -Force'))
@@ -147,7 +141,54 @@ function Get-AgentRepoInitCppPlan {
     return @($steps.ToArray())
 }
 
-function Invoke-AgentRepoInitCppPlan {
+function Get-AgentRepoEnsurePresetsPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-presets' `
+                -Status 'blocked' `
+                -Target (Join-Path $repositoryRoot 'CMakePresets.json') `
+                -Detail 'CMakeLists.txt is missing; CMakePresets.json generation is not applicable.'
+        )
+    }
+
+    $presetPlan = Get-AgentCodeIntelPresetPlan `
+        -RepositoryRoot $repositoryRoot `
+        -IsCMakeProject:$RepositoryDoctor.Shape.HasCMakeLists `
+        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'cmake-presets' `
+            -Status $presetPlan.Status `
+            -Target $presetPlan.Target `
+            -Detail $presetPlan.Detail `
+            -Command $presetPlan.Command
+    )
+}
+
+function Get-AgentRepoPlanStepById {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    return @($Plan | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
+}
+
+function Invoke-AgentRepoEnsurePresetsPlan {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Mandatory = $true)]
@@ -158,7 +199,7 @@ function Invoke-AgentRepoInitCppPlan {
     )
 
     $results = New-Object System.Collections.Generic.List[object]
-    $cmakePresetsStep = @($Plan | Where-Object { $_.Id -eq 'cmake-presets' } | Select-Object -First 1)
+    $cmakePresetsStep = Get-AgentRepoPlanStepById -Plan $Plan -Id 'cmake-presets'
 
     if ($cmakePresetsStep.Count -eq 0) {
         return @($results.ToArray())
@@ -203,4 +244,267 @@ function Invoke-AgentRepoInitCppPlan {
     }
 
     return @($results.ToArray())
+}
+
+function Get-AgentRepoConfigureHostBlocker {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $HostResults,
+
+        [Parameter()]
+        [bool] $RequiresVcpkg = $false
+    )
+
+    $requiredIds = @('cmake', 'ninja', 'msvc-devshell')
+
+    if ($RequiresVcpkg) {
+        $requiredIds += 'vcpkg'
+    }
+
+    return @(
+        foreach ($id in $requiredIds) {
+            $result = @($HostResults | Where-Object { $_.Id -eq $id } | Select-Object -First 1)
+
+            if ($result.Count -eq 0) {
+                [pscustomobject]@{
+                    Id = $id
+                    Status = 'missing'
+                    Detail = 'Tool check result is missing.'
+                }
+                continue
+            }
+
+            if ($result[0].Status -ne 'found') {
+                [pscustomobject]@{
+                    Id = $result[0].Id
+                    Status = $result[0].Status
+                    Detail = $result[0].Detail
+                }
+            }
+        }
+    )
+}
+
+function Get-AgentRepoConfigurePlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-configure' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail 'CMakeLists.txt is missing; CMake configure is not applicable.'
+        )
+    }
+
+    $presetReady = Test-AgentCodeIntelConfigurePresetReady `
+        -RepositoryRoot $repositoryRoot `
+        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest
+
+    if (-not $presetReady.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-configure' `
+                -Status 'blocked' `
+                -Target $presetReady.Target `
+                -Detail $presetReady.Detail `
+                -Command 'agent-repo ensure-presets -Path <repo>'
+        )
+    }
+
+    $hostBlockers = @(Get-AgentRepoConfigureHostBlocker `
+        -HostResults $HostSummary.Results `
+        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest)
+
+    if ($hostBlockers.Count -gt 0) {
+        $blockingDetail = @(
+            $hostBlockers |
+                ForEach-Object { '{0}={1}' -f $_.Id, $_.Status }
+        ) -join ', '
+
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-configure' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail "Blocking configure tool checks: $blockingDetail." `
+                -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'
+        )
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'cmake-configure' `
+            -Status 'would-run' `
+            -Target (Join-Path $repositoryRoot 'build\code-intel') `
+            -Detail 'Would run CMake configure with the code-intel preset and then verify generated compile_commands.json.' `
+            -Command 'cmake --preset code-intel'
+    )
+}
+
+function Invoke-AgentRepoConfigurePlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'cmake-configure'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    if ($step[0].Status -ne 'would-run') {
+        return @(
+            [pscustomobject]@{
+                Id = 'cmake-configure'
+                Status = 'blocked'
+                Target = $step[0].Target
+                Detail = $step[0].Detail
+                Command = $step[0].Command
+                CompileCommandsPath = Join-Path $RepositoryDoctor.RepositoryRoot 'build\code-intel\compile_commands.json'
+                CompileCommandsStatus = 'not-checked'
+            }
+        )
+    }
+
+    return @(
+        Invoke-AgentCMakeConfigureCodeIntel `
+            -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+            -WhatIf:$WhatIfPreference
+    )
+}
+
+function Get-AgentRepoPublishCompileCommandsPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+    $target = Join-Path $repositoryRoot 'compile_commands.json'
+    $commandLine = 'Copy-Item build\code-intel\compile_commands.json compile_commands.json -Force'
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'publish-compile-commands' `
+                -Status 'blocked' `
+                -Target $target `
+                -Detail 'CMakeLists.txt is missing; compile_commands publishing is not applicable.'
+        )
+    }
+
+    $state = Get-AgentCompileCommandsPublishState -RepositoryRoot $repositoryRoot
+
+    if (-not $state.Generated.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'publish-compile-commands' `
+                -Status 'blocked' `
+                -Target $target `
+                -Detail "Generated compile_commands.json is not ready: $($state.Generated.Detail)" `
+                -Command 'agent-repo configure -Path <repo>'
+        )
+    }
+
+    if ($state.Root.Ready -and $state.SameContent) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'publish-compile-commands' `
+                -Status 'skipped' `
+                -Target $target `
+                -Detail "Repository root compile_commands.json is already up to date; entries=$($state.Root.Count)." `
+                -Command ''
+        )
+    }
+
+    $detail = if ($state.Root.Exists) {
+        "Would replace repository root compile_commands.json with generated database; entries=$($state.Generated.Count)."
+    }
+    else {
+        "Would copy generated compile_commands.json to repository root; entries=$($state.Generated.Count)."
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'publish-compile-commands' `
+            -Status 'would-copy' `
+            -Target $target `
+            -Detail $detail `
+            -Command $commandLine
+    )
+}
+
+function Invoke-AgentRepoPublishCompileCommandsPlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'publish-compile-commands'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    switch ($step[0].Status) {
+        'would-copy' {
+            return @(
+                Copy-AgentCompileCommandsToRoot `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        'skipped' {
+            $state = Get-AgentCompileCommandsPublishState -RepositoryRoot $RepositoryDoctor.RepositoryRoot
+
+            return @(
+                [pscustomobject]@{
+                    Id = 'publish-compile-commands'
+                    Status = 'skipped'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    Command = $step[0].Command
+                    Source = $state.Source
+                    Entries = $state.Root.Count
+                }
+            )
+        }
+
+        default {
+            return @(
+                [pscustomobject]@{
+                    Id = 'publish-compile-commands'
+                    Status = 'blocked'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    Command = $step[0].Command
+                    Source = Join-Path $RepositoryDoctor.RepositoryRoot 'build\code-intel\compile_commands.json'
+                    Entries = 0
+                }
+            )
+        }
+    }
 }
