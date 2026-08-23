@@ -193,26 +193,15 @@ function Get-AgentRepoNextStep {
         [object[]] $AllResults
     )
 
-    if (-not $HostSummary.Ready) {
-        return 'Next step: run scripts/agents/agent-tools.ps1 doctor -OfferInstall.'
-    }
+    $workflow = Get-AgentRepoWorkflow `
+        -RepositoryDoctor $RepositoryDoctor `
+        -HostSummary $HostSummary
+    $status = Get-AgentRepoWorkflowStatus `
+        -RepositoryDoctor $RepositoryDoctor `
+        -HostSummary $HostSummary `
+        -Workflow $workflow
 
-    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
-        return 'Next step: C++/CMake onboarding is not applicable until CMakeLists.txt exists.'
-    }
-
-    $generatedDatabase = @($AllResults | Where-Object { $_.Id -eq 'generated-compile-commands' } | Select-Object -First 1)
-    $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
-
-    if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
-        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test, agent-repo serena-index, agent-repo graphify-update, and agent-repo ensure-agents-md."
-    }
-
-    if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
-        return "Next step: run agent-repo publish-compile-commands -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf."
-    }
-
-    return "Next step: run agent-repo ensure-presets -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then run configure after presets are ready."
+    return Format-AgentRepoWorkflowStatusNextText -Status $status
 }
 
 function Get-AgentRepoDoctorSnapshot {
@@ -232,12 +221,21 @@ function Get-AgentRepoDoctorSnapshot {
     $results.AddRange([object[]] (Get-AgentRepoIntegrationDoctorResult -RepositoryRoot $repositoryDoctor.RepositoryRoot))
 
     $allResults = @($results.ToArray())
+    $workflow = Get-AgentRepoWorkflow `
+        -RepositoryDoctor $repositoryDoctor `
+        -HostSummary $hostSummary
+    $workflowStatus = Get-AgentRepoWorkflowStatus `
+        -RepositoryDoctor $repositoryDoctor `
+        -HostSummary $hostSummary `
+        -Workflow $workflow
 
     return [pscustomobject]@{
         RepositoryDoctor = $repositoryDoctor
         HostSummary = $hostSummary
         Results = $allResults
-        NextStep = Get-AgentRepoNextStep -RepositoryDoctor $repositoryDoctor -HostSummary $hostSummary -AllResults $allResults
+        Workflow = $workflow
+        WorkflowStatus = $workflowStatus
+        NextStep = Format-AgentRepoWorkflowStatusNextText -Status $workflowStatus
     }
 }
 
@@ -879,19 +877,163 @@ function Get-AgentRepoWorkflow {
         -RepositoryRoot $repositoryRoot))
 
     $nextAssigned = $false
-    $steps = @(
+    $rawSteps = @(
         foreach ($candidate in @($candidates.ToArray())) {
             Convert-AgentRepoWorkflowCandidateToStep -Candidate $candidate -NextAssigned ([ref] $nextAssigned)
         }
     )
+    $currentStepAssigned = $false
+    $steps = @(
+        foreach ($step in $rawSteps) {
+            $status = $step.Status
+
+            if ($step.Status -ne 'done') {
+                if (-not $currentStepAssigned) {
+                    $currentStepAssigned = $true
+                }
+                elseif ($step.Status -eq 'next') {
+                    $status = 'ready'
+                }
+            }
+
+            if ($status -eq $step.Status) {
+                $step
+                continue
+            }
+
+            New-AgentRepoWorkflowStep `
+                -Order $step.Order `
+                -Id $step.Id `
+                -Name $step.Name `
+                -Status $status `
+                -Command $step.Command `
+                -Target $step.Target `
+                -Detail $step.Detail `
+                -PlanStatus $step.PlanStatus `
+                -AutoRunLevel $step.AutoRunLevel `
+                -UntilAlias $step.UntilAlias
+        }
+    )
     $nextStep = @($steps | Where-Object { $_.Status -eq 'next' } | Select-Object -First 1)
+    $currentStep = @($steps | Where-Object { $_.Status -ne 'done' } | Sort-Object Order | Select-Object -First 1)
+    $blockedSteps = @($steps | Where-Object { $_.Status -eq 'blocked' })
 
     return [pscustomobject]@{
         RepositoryRoot = $repositoryRoot
         Steps = $steps
+        CurrentStep = if ($currentStep.Count -gt 0) { $currentStep[0] } else { $null }
+        NextStep = if ($nextStep.Count -gt 0) { $nextStep[0] } else { $null }
         NextCommand = if ($nextStep.Count -gt 0) { $nextStep[0].Command } else { '' }
-        Complete = $nextStep.Count -eq 0 -and @($steps | Where-Object { $_.Status -eq 'blocked' }).Count -eq 0
+        BlockedSteps = $blockedSteps
+        Complete = $nextStep.Count -eq 0 -and $blockedSteps.Count -eq 0
     }
+}
+
+function Get-AgentRepoWorkflowStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter()]
+        [AllowNull()]
+        [object] $Workflow = $null
+    )
+
+    if ($null -eq $Workflow) {
+        $Workflow = Get-AgentRepoWorkflow `
+            -RepositoryDoctor $RepositoryDoctor `
+            -HostSummary $HostSummary
+    }
+
+    $steps = @($Workflow.Steps)
+    $currentStep = $Workflow.CurrentStep
+    $nextStep = $Workflow.NextStep
+    $blockedSteps = @($Workflow.BlockedSteps)
+    $status = if ($Workflow.Complete) {
+        'complete'
+    }
+    elseif ($null -ne $currentStep -and $currentStep.Status -eq 'blocked') {
+        'blocked'
+    }
+    elseif ($null -ne $currentStep -and $currentStep.Status -eq 'optional') {
+        'optional'
+    }
+    elseif ($null -ne $nextStep) {
+        'actionable'
+    }
+    else {
+        'idle'
+    }
+
+    $detail = switch ($status) {
+        'complete' { 'Workflow has no required actionable step.' }
+        'blocked' { "Current step '$($currentStep.Id)' is blocked: $($currentStep.Detail)" }
+        'optional' { "Current step '$($currentStep.Id)' is optional: $($currentStep.Detail)" }
+        'actionable' { "Current step '$($nextStep.Id)' is ready." }
+        default { 'Workflow has no actionable next step.' }
+    }
+
+    return [pscustomobject]@{
+        RepositoryRoot = $RepositoryDoctor.RepositoryRoot
+        TargetPath = $RepositoryDoctor.TargetPath
+        Status = $status
+        Detail = $detail
+        IsCMakeProject = [bool] $RepositoryDoctor.Shape.HasCMakeLists
+        HasTestsDirectory = [bool] $RepositoryDoctor.Shape.HasTestsDirectory
+        HostReady = [bool] $HostSummary.Ready
+        Complete = [bool] $Workflow.Complete
+        CurrentStep = $currentStep
+        NextStep = $nextStep
+        NextCommand = if ($null -ne $nextStep) { $nextStep.Command } else { '' }
+        Counts = [pscustomobject]@{
+            Total = $steps.Count
+            Done = @($steps | Where-Object { $_.Status -eq 'done' }).Count
+            Ready = @($steps | Where-Object { $_.Status -eq 'ready' }).Count
+            Blocked = $blockedSteps.Count
+            Optional = @($steps | Where-Object { $_.Status -eq 'optional' }).Count
+            Pending = @($steps | Where-Object { $_.Status -ne 'done' }).Count
+        }
+        Steps = $steps
+    }
+}
+
+function Format-AgentRepoWorkflowStatusNextText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Status
+    )
+
+    $currentStep = $Status.CurrentStep
+    $nextStep = $Status.NextStep
+
+    if ($Status.Complete) {
+        return 'Next step: none. Workflow has no required actionable step.'
+    }
+
+    if ($null -eq $currentStep) {
+        return 'Next step: none. Workflow has no pending step.'
+    }
+
+    if ($currentStep.Status -eq 'blocked') {
+        $command = if ([string]::IsNullOrWhiteSpace($currentStep.Command)) { '' } else { " Command: $($currentStep.Command)" }
+        return "Next step blocked: $($currentStep.Name) [$($currentStep.Id)]. $($currentStep.Detail)$command"
+    }
+
+    if ($currentStep.Status -eq 'optional') {
+        $command = if ([string]::IsNullOrWhiteSpace($currentStep.Command)) { '' } else { " Command: $($currentStep.Command)" }
+        return "Next step optional: $($currentStep.Name) [$($currentStep.Id)]. $($currentStep.Detail)$command"
+    }
+
+    if ($null -ne $nextStep) {
+        return "Next step: run $($nextStep.Command). $($nextStep.Detail)"
+    }
+
+    return "Next step: inspect $($currentStep.Name) [$($currentStep.Id)]. $($currentStep.Detail)"
 }
 
 function Resolve-AgentRepoWorkflowUntilStepId {

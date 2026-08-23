@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'workflow', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
+    [ValidateSet('doctor', 'status', 'next', 'workflow', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -40,6 +40,52 @@ $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps
 . $guidanceLibrary
 . $repoPlanLibrary
 . $progressLibrary
+
+function Write-AgentRepoWorkflowStepTable {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $Steps,
+
+        [Parameter()]
+        [string[]] $Columns = @('Order', 'Status', 'Name', 'Command', 'Detail')
+    )
+
+    Write-DotfilesResultTable `
+        -Results $Steps `
+        -Columns $Columns `
+        -StatusForegroundColors @{
+            done = [System.ConsoleColor]::Green
+            next = [System.ConsoleColor]::Yellow
+            ready = [System.ConsoleColor]::DarkYellow
+            optional = [System.ConsoleColor]::DarkGray
+            blocked = [System.ConsoleColor]::Red
+        } `
+        -ErrorStatuses @()
+}
+
+function Write-AgentRepoNextStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Status
+    )
+
+    $currentStep = $Status.CurrentStep
+    $nextStep = $Status.NextStep
+
+    Write-Host ''
+    Write-Host (Format-AgentRepoWorkflowStatusNextText -Status $Status)
+
+    if ($null -ne $currentStep) {
+        Write-Host "Current step: $($currentStep.Id) [$($currentStep.Status)]"
+        Write-Host "Policy: $($currentStep.AutoRunLevel)"
+    }
+
+    if ($null -ne $nextStep -and -not [string]::IsNullOrWhiteSpace($nextStep.Command)) {
+        Write-Host "Command: $($nextStep.Command)"
+    }
+}
 
 switch ($Command) {
     'doctor' {
@@ -82,11 +128,59 @@ switch ($Command) {
         exit 0
     }
 
+    'status' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $status = $snapshot.WorkflowStatus
+
+        if ($Json) {
+            $status | ConvertTo-Json -Depth 8
+        }
+        else {
+            Write-Host ''
+            Write-Host "Repository status: $($status.RepositoryRoot)"
+            Write-Host "State: $($status.Status)"
+            Write-Host "Host ready: $($status.HostReady)"
+            Write-Host "CMake project: $($status.IsCMakeProject)"
+            Write-Host "Progress: done=$($status.Counts.Done), pending=$($status.Counts.Pending), blocked=$($status.Counts.Blocked), optional=$($status.Counts.Optional)"
+            Write-Host ''
+            Write-AgentRepoWorkflowStepTable `
+                -Steps @($status.Steps) `
+                -Columns Order, Status, Name, AutoRunLevel, Detail
+
+            Write-AgentRepoNextStep -Status $status
+        }
+
+        exit 0
+    }
+
+    'next' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $status = $snapshot.WorkflowStatus
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $status.RepositoryRoot
+                TargetPath = $status.TargetPath
+                Status = $status.Status
+                Detail = $status.Detail
+                Complete = $status.Complete
+                CurrentStep = $status.CurrentStep
+                NextStep = $status.NextStep
+                NextCommand = $status.NextCommand
+            } | ConvertTo-Json -Depth 8
+        }
+        else {
+            Write-Host ''
+            Write-Host "Repository next step: $($status.RepositoryRoot)"
+            Write-AgentRepoNextStep -Status $status
+        }
+
+        exit 0
+    }
+
     'workflow' {
         $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
-        $workflow = Get-AgentRepoWorkflow `
-            -RepositoryDoctor $snapshot.RepositoryDoctor `
-            -HostSummary $snapshot.HostSummary
+        $workflow = $snapshot.Workflow
         $steps = @($workflow.Steps)
 
         if ($Json) {
@@ -101,17 +195,7 @@ switch ($Command) {
         else {
             Write-Host ''
             Write-Host "Repository workflow: $($snapshot.RepositoryDoctor.RepositoryRoot)"
-            Write-DotfilesResultTable `
-                -Results $steps `
-                -Columns Order, Status, Name, Command, Detail `
-                -StatusForegroundColors @{
-                    done = [System.ConsoleColor]::Green
-                    next = [System.ConsoleColor]::Yellow
-                    ready = [System.ConsoleColor]::DarkYellow
-                    optional = [System.ConsoleColor]::DarkGray
-                    blocked = [System.ConsoleColor]::Red
-                } `
-                -ErrorStatuses @()
+            Write-AgentRepoWorkflowStepTable -Steps $steps
 
             Write-Host ''
 

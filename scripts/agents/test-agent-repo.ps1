@@ -265,6 +265,42 @@ function Get-AgentRepoTestWorkflowStep {
     return $step[0]
 }
 
+Invoke-AgentRepoTest -Name 'workflow status exposes the current actionable step' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $status = $snapshot.WorkflowStatus
+
+        Assert-AgentRepoTestEqual -Actual $status.Status -Expected 'actionable' -Message 'Fresh CMake fixture should have an actionable workflow status.'
+        Assert-AgentRepoTestEqual -Actual $status.CurrentStep.Id -Expected 'cmake-presets' -Message 'Current step should be CMake presets.'
+        Assert-AgentRepoTestEqual -Actual $status.NextStep.Id -Expected 'cmake-presets' -Message 'Next actionable step should be CMake presets.'
+        Assert-AgentRepoTestTrue -Condition $status.NextCommand.Contains('agent-repo ensure-presets') -Message 'Next command should point at ensure-presets.'
+        Assert-AgentRepoTestEqual -Actual $status.Counts.Pending -Expected 8 -Message 'Fresh fixture should expose pending workflow steps.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'workflow status exposes blocked current step' -Body {
+    $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "agent-repo-test-$([System.Guid]::NewGuid().ToString('N'))"
+    [void] (New-Item -ItemType Directory -Path $fixtureRoot)
+
+    try {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $status = $snapshot.WorkflowStatus
+
+        Assert-AgentRepoTestEqual -Actual $status.Status -Expected 'blocked' -Message 'Directory without CMakeLists should be blocked.'
+        Assert-AgentRepoTestEqual -Actual $status.CurrentStep.Id -Expected 'cmake-presets' -Message 'Current blocked step should be presets.'
+        Assert-AgentRepoTestTrue -Condition ($null -eq $status.NextStep) -Message 'Blocked workflow should not report an actionable next step.'
+        Assert-AgentRepoTestTrue -Condition ((Format-AgentRepoWorkflowStatusNextText -Status $status).Contains('Next step blocked')) -Message 'Next text should explain the block.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
 Invoke-AgentRepoTest -Name 'workflow step specs expose stable automation policy' -Body {
     $specs = @(Get-AgentRepoWorkflowStepSpec)
     $uniqueIds = @($specs | Select-Object -ExpandProperty Id | Sort-Object -Unique)
