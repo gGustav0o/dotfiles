@@ -196,6 +196,317 @@ function Get-AgentRepoPlanStepById {
     return @($Plan | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
 }
 
+function New-AgentRepoWorkflowStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Order,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('done', 'next', 'ready', 'blocked', 'optional')]
+        [string] $Status,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Command = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Target = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Detail = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $PlanStatus = ''
+    )
+
+    return [pscustomobject]@{
+        Order = $Order
+        Id = $Id
+        Name = $Name
+        Status = $Status
+        Command = $Command
+        Target = $Target
+        Detail = $Detail
+        PlanStatus = $PlanStatus
+    }
+}
+
+function New-AgentRepoWorkflowCandidate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Order,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('done', 'actionable', 'blocked', 'optional')]
+        [string] $State,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Command = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Target = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Detail = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $PlanStatus = ''
+    )
+
+    return [pscustomobject]@{
+        Order = $Order
+        Id = $Id
+        Name = $Name
+        State = $State
+        Command = $Command
+        Target = $Target
+        Detail = $Detail
+        PlanStatus = $PlanStatus
+    }
+}
+
+function Convert-AgentRepoPlanStepToWorkflowCandidate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Order,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Step,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Command,
+
+        [Parameter()]
+        [switch] $Optional
+    )
+
+    $state = switch ($Step.Status) {
+        'skipped' { 'done' }
+        'blocked' { 'blocked' }
+        default { if ($Optional) { 'optional' } else { 'actionable' } }
+    }
+
+    $detail = if ($Optional -and $state -eq 'optional') {
+        "$($Step.Detail) Optional because no tests directory was detected."
+    }
+    else {
+        $Step.Detail
+    }
+
+    return New-AgentRepoWorkflowCandidate `
+        -Order $Order `
+        -Id $Step.Id `
+        -Name $Name `
+        -State $state `
+        -Command $(if ($state -eq 'done') { '' } else { $Command }) `
+        -Target $Step.Target `
+        -Detail $detail `
+        -PlanStatus $Step.Status
+}
+
+function Convert-AgentRepoWorkflowCandidateToStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Candidate,
+
+        [Parameter(Mandatory = $true)]
+        [ref] $NextAssigned
+    )
+
+    $status = switch ($Candidate.State) {
+        'actionable' {
+            if (-not $NextAssigned.Value) {
+                $NextAssigned.Value = $true
+                'next'
+            }
+            else {
+                'ready'
+            }
+        }
+        default { $Candidate.State }
+    }
+
+    return New-AgentRepoWorkflowStep `
+        -Order $Candidate.Order `
+        -Id $Candidate.Id `
+        -Name $Candidate.Name `
+        -Status $status `
+        -Command $Candidate.Command `
+        -Target $Candidate.Target `
+        -Detail $Candidate.Detail `
+        -PlanStatus $Candidate.PlanStatus
+}
+
+function New-AgentRepoWorkflowCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Command
+    )
+
+    return "agent-repo $Command -Path `"$RepositoryRoot`""
+}
+
+function Get-AgentRepoWorkflowPlanStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id $Id
+
+    if ($step.Count -gt 0) {
+        return $step[0]
+    }
+
+    return [pscustomobject]@{
+        Id = $Id
+        Status = 'blocked'
+        Target = ''
+        Detail = "Plan step '$Id' was not produced."
+        Command = ''
+    }
+}
+
+function Get-AgentRepoWorkflow {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+    $candidates = New-Object System.Collections.Generic.List[object]
+
+    $candidates.Add((New-AgentRepoWorkflowCandidate `
+        -Order 1 `
+        -Id 'host-tools' `
+        -Name 'Host tools' `
+        -State $(if ($HostSummary.Ready) { 'done' } else { 'actionable' }) `
+        -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall' `
+        -Target $repositoryRoot `
+        -Detail $HostSummary.Summary.Detail `
+        -PlanStatus $HostSummary.Summary.Status))
+
+    $candidates.Add((New-AgentRepoWorkflowCandidate `
+        -Order 2 `
+        -Id 'repository-doctor' `
+        -Name 'Repository doctor' `
+        -State 'done' `
+        -Command '' `
+        -Target $repositoryRoot `
+        -Detail 'Repository snapshot resolved.' `
+        -PlanStatus 'pass'))
+
+    $ensurePresetsPlan = @(Get-AgentRepoEnsurePresetsPlan -RepositoryDoctor $RepositoryDoctor)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 3 `
+        -Name 'Ensure CMake presets' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $ensurePresetsPlan -Id 'cmake-presets') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'ensure-presets')))
+
+    $configurePlan = @(Get-AgentRepoConfigurePlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 4 `
+        -Name 'Configure code-intel tree' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $configurePlan -Id 'cmake-configure') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'configure')))
+
+    $publishPlan = @(Get-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 5 `
+        -Name 'Publish compile commands' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $publishPlan -Id 'publish-compile-commands') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'publish-compile-commands')))
+
+    $buildPlan = @(Get-AgentRepoBuildPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 6 `
+        -Name 'Build code-intel preset' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $buildPlan -Id 'cmake-build') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'build')))
+
+    $testPlan = @(Get-AgentRepoTestPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 7 `
+        -Name 'Run CTest preset' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $testPlan -Id 'cmake-test') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'test') `
+        -Optional:(-not $RepositoryDoctor.Shape.HasTestsDirectory)))
+
+    $serenaPlan = @(Get-AgentRepoSerenaIndexPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 8 `
+        -Name 'Index Serena project' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $serenaPlan -Id 'serena-project') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'serena-index')))
+
+    $graphifyPlan = @(Get-AgentRepoGraphifyUpdatePlan -RepositoryDoctor $RepositoryDoctor)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 9 `
+        -Name 'Update Graphify graph' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $graphifyPlan -Id 'graphify-graph') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'graphify-update')))
+
+    $agentsMdPlan = @(Get-AgentRepoEnsureAgentsMdPlan -RepositoryDoctor $RepositoryDoctor)
+    $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
+        -Order 10 `
+        -Name 'Ensure AGENTS.md guidance' `
+        -Step (Get-AgentRepoWorkflowPlanStep -Plan $agentsMdPlan -Id 'agents-md') `
+        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'ensure-agents-md')))
+
+    $nextAssigned = $false
+    $steps = @(
+        foreach ($candidate in @($candidates.ToArray())) {
+            Convert-AgentRepoWorkflowCandidateToStep -Candidate $candidate -NextAssigned ([ref] $nextAssigned)
+        }
+    )
+    $nextStep = @($steps | Where-Object { $_.Status -eq 'next' } | Select-Object -First 1)
+
+    return [pscustomobject]@{
+        RepositoryRoot = $repositoryRoot
+        Steps = $steps
+        NextCommand = if ($nextStep.Count -gt 0) { $nextStep[0].Command } else { '' }
+        Complete = $nextStep.Count -eq 0 -and @($steps | Where-Object { $_.Status -eq 'blocked' }).Count -eq 0
+    }
+}
+
 function Invoke-AgentRepoEnsurePresetsPlan {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(

@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
+    [ValidateSet('doctor', 'workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -264,6 +264,50 @@ switch ($Command) {
 
         if ($blocking.Count -gt 0) {
             exit 1
+        }
+
+        exit 0
+    }
+
+    'workflow' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $workflow = Get-AgentRepoWorkflow `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary
+        $steps = @($workflow.Steps)
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Complete = $workflow.Complete
+                NextCommand = $workflow.NextCommand
+                Steps = $steps
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "Repository workflow: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $steps `
+                -Columns Order, Status, Name, Command, Detail `
+                -StatusForegroundColors @{
+                    done = [System.ConsoleColor]::Green
+                    next = [System.ConsoleColor]::Yellow
+                    ready = [System.ConsoleColor]::DarkYellow
+                    optional = [System.ConsoleColor]::DarkGray
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @()
+
+            Write-Host ''
+
+            if ([string]::IsNullOrWhiteSpace($workflow.NextCommand)) {
+                Write-Host 'Next command: none. Workflow has no required actionable step.'
+            }
+            else {
+                Write-Host "Next command: $($workflow.NextCommand)"
+            }
         }
 
         exit 0
