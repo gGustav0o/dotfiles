@@ -570,26 +570,29 @@ function Invoke-CpuTemperatureProbe {
     return $temperature
 }
 
-function Test-AgentRepoWorkflowTests {
+function Test-PowerShellScriptCheck {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [string] $RepositoryRoot
+        [string] $Name,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ScriptPath,
+
+        [Parameter()]
+        [ValidateRange(1, 3600)]
+        [int] $TimeoutSeconds = 120
     )
 
-    $testScript = Join-Path $RepositoryRoot 'scripts\agents\test-agent-repo.ps1'
-
-    if (-not (Test-Path -LiteralPath $testScript -PathType Leaf)) {
-        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail "Missing test script: $testScript"
+    if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+        return New-CheckResult -Name $Name -Status 'fail' -Detail "Missing test script: $ScriptPath"
     }
 
     $runner = Resolve-CheckPowerShellRunner
 
     if ([string]::IsNullOrWhiteSpace($runner)) {
-        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail 'PowerShell runner is not available.'
+        return New-CheckResult -Name $Name -Status 'fail' -Detail 'PowerShell runner is not available.'
     }
-
-    $timeoutSeconds = 120
 
     try {
         $commandResult = Invoke-DotfilesExternalCommand `
@@ -598,28 +601,28 @@ function Test-AgentRepoWorkflowTests {
                 '-NoLogo',
                 '-NoProfile',
                 '-NonInteractive',
-                '-File', $testScript
+                '-File', $ScriptPath
             ) `
             -OutputMode Capture `
             -TailLineLimit 80 `
-            -TimeoutSeconds $timeoutSeconds
+            -TimeoutSeconds $TimeoutSeconds
     }
     catch {
-        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail $_.Exception.Message
+        return New-CheckResult -Name $Name -Status 'fail' -Detail $_.Exception.Message
     }
 
     if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
         $detail = Format-DotfilesExternalCommandFailureDetail `
-            -CommandName 'Agent repo workflow tests' `
+            -CommandName $Name `
             -ExitCode $commandResult.ExitCode `
             -TimedOut $commandResult.TimedOut `
             -StartFailed $commandResult.StartFailed `
             -StartError $commandResult.StartError `
-            -TimeoutSeconds $timeoutSeconds `
+            -TimeoutSeconds $TimeoutSeconds `
             -StdOutTail $commandResult.StdOutTail `
             -StdErrTail $commandResult.StdErrTail
 
-        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail $detail
+        return New-CheckResult -Name $Name -Status 'fail' -Detail $detail
     }
 
     $summary = @(
@@ -627,9 +630,35 @@ function Test-AgentRepoWorkflowTests {
             Where-Object { -not [string]::IsNullOrWhiteSpace([string] $_) } |
             Select-Object -Last 1
     )
-    $detail = if ($summary.Count -gt 0) { [string] $summary[0] } else { "Passed: $testScript" }
+    $detail = if ($summary.Count -gt 0) { [string] $summary[0] } else { "Passed: $ScriptPath" }
 
-    return New-CheckResult -Name 'Agent repo workflow tests' -Status 'pass' -Detail $detail
+    return New-CheckResult -Name $Name -Status 'pass' -Detail $detail
+}
+
+function Test-AgentRepoWorkflowTests {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    return Test-PowerShellScriptCheck `
+        -Name 'Agent repo workflow tests' `
+        -ScriptPath (Join-Path $RepositoryRoot 'scripts\agents\test-agent-repo.ps1') `
+        -TimeoutSeconds 120
+}
+
+function Test-ExtensionsLibraryTests {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    return Test-PowerShellScriptCheck `
+        -Name 'Extensions library tests' `
+        -ScriptPath (Join-Path $RepositoryRoot 'scripts\test-extensions.ps1') `
+        -TimeoutSeconds 120
 }
 
 function Test-CpuTemperatureSensor {
@@ -1132,6 +1161,7 @@ else {
 
 $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
 $results.Add((Test-WezTermGeneratedPathModule -RepositoryRoot $repoRoot))
+$results.Add((Test-ExtensionsLibraryTests -RepositoryRoot $repoRoot))
 $results.Add((Test-AgentRepoWorkflowTests -RepositoryRoot $repoRoot))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
