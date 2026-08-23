@@ -46,6 +46,7 @@ function Get-DotfilesProfileModuleSpecs {
         New-DotfilesProfileModuleSpec -Name 'session' -RelativePath 'modules\session.ps1' -Required
         New-DotfilesProfileModuleSpec -Name 'environment' -RelativePath 'modules\environment.ps1' -Required
         New-DotfilesProfileModuleSpec -Name 'paths' -RelativePath 'modules\paths.ps1' -Required
+        New-DotfilesProfileModuleSpec -Name 'java' -RelativePath 'modules\java.ps1'
         New-DotfilesProfileModuleSpec -Name 'system-status' -RelativePath 'modules\system-status.ps1'
         New-DotfilesProfileModuleSpec -Name 'encoding' -RelativePath 'modules\encoding.ps1'
         New-DotfilesProfileModuleSpec -Name 'psreadline' -RelativePath 'modules\psreadline.ps1'

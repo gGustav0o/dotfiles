@@ -20,6 +20,9 @@ These commands are loaded by the PowerShell profile:
 | `grep <pattern> [path]` | Search with `rg` when available; falls back to `Select-String`. |
 | `ls`, `ll`, `la`, `lt` | Use `eza` when available; `ll` and `la` fall back to `Get-ChildItem`. |
 | `vsdev [-Arch x64] [-HostArch x64]` | Enter Visual Studio Developer PowerShell in the current shell without changing directory. |
+| `Get-JavaInstallations` / `Get-JavaVersion` | List discovered JDKs or inspect the active Java environment. |
+| `Use-Java <version> [-SessionOnly] [-WhatIf]` | Select a JDK persistently for the current user; use `-SessionOnly` for the current shell. |
+| `java11` / `java25` | Thin persistent shortcuts for `Use-Java 11` and `Use-Java 25`. |
 | `pet [status/on/off/toggle/wake/happy/eat/fire/spark/panic]` | Inspect, enable, disable, toggle, or trigger the WezTerm dragon pet. |
 | `pet-on`, `pet-off`, `pet-toggle` | Short aliases for the common dragon pet toggles. |
 

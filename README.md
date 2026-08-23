@@ -62,6 +62,28 @@ because functions can carry arguments. Supported path tokens in arguments:
 `{DotfilesRoot}`, `{PowerShell}`, `{Scripts}`, `{WezTerm}`, `{OhMyPosh}`,
 and `{Home}`.
 
+## Java Version Switching
+
+The PowerShell profile discovers installed JDKs from the Windows registry and
+the active environment. `Use-Java` resolves a requested major or full version,
+builds a switch plan, and then applies it through a stable user-level junction
+at `$env:LOCALAPPDATA\dotfiles\java\current`.
+
+```powershell
+Get-JavaInstallations
+Get-JavaVersion
+Use-Java 25
+java11
+java25
+```
+
+Switches are persistent for the current Windows user by default: `JAVA_HOME`,
+`DOTFILES_JAVA_VERSION`, and the user `Path` point to the stable junction.
+Use `-SessionOnly` for a process-local override and `-WhatIf` to inspect the
+planned changes without applying them. Direct JDK or Oracle `javapath` entries
+in the system `Path` are reported as blockers because they can shadow the
+user-level switch in applications that do not load this PowerShell profile.
+
 ## Installation
 
 The scripts have separate responsibilities:
