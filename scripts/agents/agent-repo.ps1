@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index')]
+    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -20,6 +20,7 @@ $toolsLibrary = Join-Path $PSScriptRoot 'lib\Agent.Tools.ps1'
 $repositoryLibrary = Join-Path $PSScriptRoot 'lib\Agent.Repository.ps1'
 $cmakeLibrary = Join-Path $PSScriptRoot 'lib\Agent.CMake.ps1'
 $serenaLibrary = Join-Path $PSScriptRoot 'lib\Agent.Serena.ps1'
+$graphifyLibrary = Join-Path $PSScriptRoot 'lib\Agent.Graphify.ps1'
 $repoPlanLibrary = Join-Path $PSScriptRoot 'lib\Agent.RepoPlan.ps1'
 $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps1'
 
@@ -27,6 +28,7 @@ $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps
 . $repositoryLibrary
 . $cmakeLibrary
 . $serenaLibrary
+. $graphifyLibrary
 . $repoPlanLibrary
 . $progressLibrary
 
@@ -60,7 +62,7 @@ function Get-AgentRepoIntegrationDoctorResult {
             Path = Join-Path $RepositoryRoot 'graphify-out\graph.json'
             FoundDetail = 'graphify-out/graph.json found.'
             MissingDetail = 'graphify-out/graph.json is missing.'
-            Recommendation = 'agent-repo init-cpp can build or update Graphify later.'
+            Recommendation = 'Run agent-repo graphify-update to create a code graph.'
         }
         [pscustomobject]@{
             Id = 'graphify-report'
@@ -165,7 +167,7 @@ function Get-AgentRepoNextStep {
     $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
 
     if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
-        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test and agent-repo serena-index after build succeeds."
+        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test, agent-repo serena-index, and agent-repo graphify-update."
     }
 
     if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
@@ -628,6 +630,65 @@ switch ($Command) {
                 Write-DotfilesResultTable `
                     -Results $applyResults `
                     -Columns Id, Status, Target, Detail, ProjectStatus, ExitCode `
+                    -StatusForegroundColors @{
+                        applied = [System.ConsoleColor]::Green
+                        'would-apply' = [System.ConsoleColor]::DarkYellow
+                        failed = [System.ConsoleColor]::Red
+                        blocked = [System.ConsoleColor]::Red
+                    } `
+                    -ErrorStatuses @('failed', 'blocked')
+            }
+        }
+
+        $failed = @($applyResults | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'graphify-update' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoGraphifyUpdatePlan -RepositoryDoctor $snapshot.RepositoryDoctor)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoGraphifyUpdatePlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "Graphify update plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail, Command `
+                -StatusForegroundColors @{
+                    'would-create' = [System.ConsoleColor]::DarkYellow
+                    'would-run' = [System.ConsoleColor]::DarkYellow
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            if ($applyResults.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'Graphify results'
+                Write-DotfilesResultTable `
+                    -Results $applyResults `
+                    -Columns Id, Status, Target, Detail, GraphStatus, ReportStatus, ExitCode `
                     -StatusForegroundColors @{
                         applied = [System.ConsoleColor]::Green
                         'would-apply' = [System.ConsoleColor]::DarkYellow

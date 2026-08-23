@@ -205,6 +205,25 @@ function Get-AgentCommandToolSpec {
             ManualReason = 'Serena can be run through an installed CLI, a cloned uv workspace, uvx, or Docker; choose the run model explicitly before project indexing.'
         }
         [pscustomobject]@{
+            Id = 'graphify'
+            Name = 'Graphify CLI'
+            Command = 'graphify'
+            Arguments = @('--version')
+            Required = $false
+            InstallKind = 'manual'
+            InstallHint = 'Install Graphify manually, for example through uv tool, before running agent-repo graphify-update.'
+            AutoInstallable = $false
+            PackageManager = ''
+            InstallCommand = @()
+            SuggestedCommands = @(
+                'uv tool install --upgrade graphifyy',
+                'python -m pip install --upgrade graphifyy'
+            )
+            DocsUrl = 'https://github.com/safishamsi/graphify'
+            DownloadUrl = 'https://pypi.org/project/graphifyy/'
+            ManualReason = 'Graphify is useful for agent codebase maps, but should not block CMake configure/build/test or Serena indexing.'
+        }
+        [pscustomobject]@{
             Id = 'vcpkg'
             Name = 'vcpkg'
             Command = 'vcpkg'

@@ -134,14 +134,13 @@ function Get-AgentRepoInitCppPlan {
 
     $graphifyGraph = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'graphify-graph'
     $graphifyStatus = if ($graphifyGraph.Count -gt 0 -and $graphifyGraph[0].Status -eq 'found') { 'would-run' } else { 'would-create' }
-    $graphifyCommand = if ($graphifyStatus -eq 'would-create') { 'graphify extract . --code-only' } else { 'graphify update .' }
 
     $steps.Add((New-AgentRepoPlanStep `
         -Id 'graphify-graph' `
         -Status $graphifyStatus `
         -Target (Join-Path $repositoryRoot 'graphify-out\graph.json') `
         -Detail 'Would create or update the Graphify graph for scoped subsystem lookup.' `
-        -Command $graphifyCommand))
+        -Command "agent-repo graphify-update -Path `"$repositoryRoot`""))
 
     $agentsMd = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'agents-md'
     $steps.Add((New-AgentRepoPlanStep `
@@ -791,6 +790,101 @@ function Invoke-AgentRepoSerenaIndexPlan {
                     Detail = $step[0].Detail
                     Command = $step[0].Command
                     ProjectStatus = 'not-checked'
+                    ExitCode = $null
+                }
+            )
+        }
+    }
+}
+
+function Get-AgentRepoGraphifyUpdatePlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+    $graphify = Test-AgentGraphifyCommandReady
+    $state = Get-AgentGraphifyState -RepositoryRoot $repositoryRoot
+
+    if (-not $graphify.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'graphify-graph' `
+                -Status 'blocked' `
+                -Target $state.GraphFile `
+                -Detail $graphify.Detail `
+                -Command 'scripts/agents/agent-tools.ps1 doctor'
+        )
+    }
+
+    if ($state.GraphExists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'graphify-graph' `
+                -Status 'would-run' `
+                -Target $state.GraphFile `
+                -Detail 'Would update the existing Graphify graph using graphify update.' `
+                -Command 'graphify update .'
+        )
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'graphify-graph' `
+            -Status 'would-create' `
+            -Target $state.GraphFile `
+            -Detail 'Would create a code-only Graphify graph for this repository.' `
+            -Command 'graphify extract . --code-only'
+    )
+}
+
+function Invoke-AgentRepoGraphifyUpdatePlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'graphify-graph'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    switch ($step[0].Status) {
+        'would-create' {
+            return @(
+                Invoke-AgentGraphifyUpdate `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -Mode 'create' `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        'would-run' {
+            return @(
+                Invoke-AgentGraphifyUpdate `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -Mode 'update' `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        default {
+            return @(
+                [pscustomobject]@{
+                    Id = 'graphify-graph'
+                    Status = 'blocked'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    Command = $step[0].Command
+                    GraphStatus = 'not-checked'
+                    ReportStatus = 'not-checked'
                     ExitCode = $null
                 }
             )
