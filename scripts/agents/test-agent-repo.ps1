@@ -13,6 +13,7 @@ $serenaLibrary = Join-Path $PSScriptRoot 'lib\Agent.Serena.ps1'
 $graphifyLibrary = Join-Path $PSScriptRoot 'lib\Agent.Graphify.ps1'
 $guidanceLibrary = Join-Path $PSScriptRoot 'lib\Agent.Guidance.ps1'
 $repoPlanLibrary = Join-Path $PSScriptRoot 'lib\Agent.RepoPlan.ps1'
+$repoCliHelpLibrary = Join-Path $PSScriptRoot 'lib\Agent.RepoCliHelp.ps1'
 $testHarness = Join-Path $PSScriptRoot 'test\Agent.RepoTestHarness.ps1'
 
 . $toolsLibrary
@@ -22,6 +23,7 @@ $testHarness = Join-Path $PSScriptRoot 'test\Agent.RepoTestHarness.ps1'
 . $graphifyLibrary
 . $guidanceLibrary
 . $repoPlanLibrary
+. $repoCliHelpLibrary
 . $testHarness
 Enable-AgentRepoTestHostFixture
 
@@ -90,6 +92,30 @@ Invoke-AgentRepoTest -Name 'workflow step specs expose stable automation policy'
     Assert-AgentRepoTestTrue -Condition (Test-AgentRepoWorkflowRunStepAllowed -Id 'cmake-build' -IncludeExplicit) -Message 'explicit build should be runnable with IncludeExplicit.'
     Assert-AgentRepoTestTrue -Condition (Test-AgentRepoWorkflowRunStepAllowed -Id 'cmake-test' -IncludeExplicit) -Message 'explicit test should be runnable with IncludeExplicit.'
     Assert-AgentRepoTestTrue -Condition (-not (Test-AgentRepoWorkflowRunStepAllowed -Id 'graphify-graph' -IncludeExplicit)) -Message 'manual step should stay blocked by run-workflow.'
+}
+
+Invoke-AgentRepoTest -Name 'repo CLI help model exposes a complete command catalog' -Body {
+    $usage = Get-AgentRepoUsageModel
+    $commands = @($usage.Commands)
+    $uniqueNames = @($commands | Select-Object -ExpandProperty Name | Sort-Object -Unique)
+    $invalidCommands = @(
+        $commands |
+            Where-Object {
+                [string]::IsNullOrWhiteSpace($_.Name) -or
+                [string]::IsNullOrWhiteSpace($_.Category) -or
+                [string]::IsNullOrWhiteSpace($_.Policy) -or
+                [string]::IsNullOrWhiteSpace($_.Summary) -or
+                [string]::IsNullOrWhiteSpace($_.Example)
+            }
+    )
+
+    Assert-AgentRepoTestEqual -Actual $usage.Tool -Expected 'agent-repo' -Message 'Usage model should identify the CLI tool.'
+    Assert-AgentRepoTestEqual -Actual $uniqueNames.Count -Expected $commands.Count -Message 'Command names should be unique.'
+    Assert-AgentRepoTestEqual -Actual $invalidCommands.Count -Expected 0 -Message 'Every command should include user-facing help metadata.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'help' -and $_.Category -eq 'meta' }).Count -eq 1) -Message 'Help should be part of the public command catalog.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'run-workflow' -and $_.Category -eq 'safe-apply' }).Count -eq 1) -Message 'run-workflow should be categorized as a safe apply command.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'graphify-update' -and $_.Category -eq 'manual' }).Count -eq 1) -Message 'Graphify update should remain manual.'
+    Assert-AgentRepoTestTrue -Condition @($usage.StartSequence)[0].Contains('agent-tools.ps1 doctor') -Message 'Start sequence should begin with the host tool doctor.'
 }
 
 Invoke-AgentRepoTest -Name 'handoff exposes host tool blockers from tool metadata' -Body {
