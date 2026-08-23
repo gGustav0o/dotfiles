@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update')]
+    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -21,6 +21,7 @@ $repositoryLibrary = Join-Path $PSScriptRoot 'lib\Agent.Repository.ps1'
 $cmakeLibrary = Join-Path $PSScriptRoot 'lib\Agent.CMake.ps1'
 $serenaLibrary = Join-Path $PSScriptRoot 'lib\Agent.Serena.ps1'
 $graphifyLibrary = Join-Path $PSScriptRoot 'lib\Agent.Graphify.ps1'
+$guidanceLibrary = Join-Path $PSScriptRoot 'lib\Agent.Guidance.ps1'
 $repoPlanLibrary = Join-Path $PSScriptRoot 'lib\Agent.RepoPlan.ps1'
 $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps1'
 
@@ -29,6 +30,7 @@ $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps
 . $cmakeLibrary
 . $serenaLibrary
 . $graphifyLibrary
+. $guidanceLibrary
 . $repoPlanLibrary
 . $progressLibrary
 
@@ -78,7 +80,7 @@ function Get-AgentRepoIntegrationDoctorResult {
             Path = Join-Path $RepositoryRoot 'AGENTS.md'
             FoundDetail = 'AGENTS.md found.'
             MissingDetail = 'AGENTS.md is missing.'
-            Recommendation = 'Later integration can add concise agent rules after confirmation.'
+            Recommendation = 'Run agent-repo ensure-agents-md to add concise agent workflow guidance.'
         }
         [pscustomobject]@{
             Id = 'codex-dir'
@@ -100,6 +102,29 @@ function Get-AgentRepoIntegrationDoctorResult {
 
     return @(
         foreach ($item in $items) {
+            if ($item.Id -eq 'agents-md') {
+                $state = Get-AgentGuidanceState -RepositoryRoot $RepositoryRoot
+                $status = if (-not $state.Exists) {
+                    'missing'
+                }
+                elseif ($state.HasBrokenManagedBlock -or $state.NeedsUpdate) {
+                    'partial'
+                }
+                else {
+                    'found'
+                }
+
+                New-AgentRepositoryDoctorResult `
+                    -Id $item.Id `
+                    -Name $item.Name `
+                    -Status $status `
+                    -Detail $state.Detail `
+                    -Path $state.Path `
+                    -Recommendation $(if ($status -eq 'found') { '' } else { $item.Recommendation })
+
+                continue
+            }
+
             $exists = Test-Path -LiteralPath $item.Path
 
             New-AgentRepositoryDoctorResult `
@@ -167,7 +192,7 @@ function Get-AgentRepoNextStep {
     $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
 
     if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
-        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test, agent-repo serena-index, and agent-repo graphify-update."
+        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test, agent-repo serena-index, agent-repo graphify-update, and agent-repo ensure-agents-md."
     }
 
     if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
@@ -692,6 +717,67 @@ switch ($Command) {
                     -StatusForegroundColors @{
                         applied = [System.ConsoleColor]::Green
                         'would-apply' = [System.ConsoleColor]::DarkYellow
+                        failed = [System.ConsoleColor]::Red
+                        blocked = [System.ConsoleColor]::Red
+                    } `
+                    -ErrorStatuses @('failed', 'blocked')
+            }
+        }
+
+        $failed = @($applyResults | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'ensure-agents-md' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoEnsureAgentsMdPlan -RepositoryDoctor $snapshot.RepositoryDoctor)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoEnsureAgentsMdPlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "AGENTS.md plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail, Command `
+                -StatusForegroundColors @{
+                    'would-create' = [System.ConsoleColor]::DarkYellow
+                    'would-merge' = [System.ConsoleColor]::DarkYellow
+                    skipped = [System.ConsoleColor]::DarkGray
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            if ($applyResults.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'AGENTS.md results'
+                Write-DotfilesResultTable `
+                    -Results $applyResults `
+                    -Columns Id, Status, Target, Detail, BlockStatus `
+                    -StatusForegroundColors @{
+                        applied = [System.ConsoleColor]::Green
+                        'would-apply' = [System.ConsoleColor]::DarkYellow
+                        skipped = [System.ConsoleColor]::DarkGray
                         failed = [System.ConsoleColor]::Red
                         blocked = [System.ConsoleColor]::Red
                     } `

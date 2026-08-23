@@ -142,13 +142,9 @@ function Get-AgentRepoInitCppPlan {
         -Detail 'Would create or update the Graphify graph for scoped subsystem lookup.' `
         -Command "agent-repo graphify-update -Path `"$repositoryRoot`""))
 
-    $agentsMd = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'agents-md'
-    $steps.Add((New-AgentRepoPlanStep `
-        -Id 'agents-md' `
-        -Status $(if ($agentsMd.Count -gt 0 -and $agentsMd[0].Status -eq 'found') { 'skipped' } else { 'would-create' }) `
-        -Target (Join-Path $repositoryRoot 'AGENTS.md') `
-        -Detail $(if ($agentsMd.Count -gt 0 -and $agentsMd[0].Status -eq 'found') { 'AGENTS.md already exists; no automatic merge is planned yet.' } else { 'Would add concise project agent guidance after explicit confirmation in a later implementation step.' }) `
-        -Command ''))
+    foreach ($step in Get-AgentRepoEnsureAgentsMdPlan -RepositoryDoctor $RepositoryDoctor) {
+        $steps.Add($step)
+    }
 
     return @($steps.ToArray())
 }
@@ -886,6 +882,126 @@ function Invoke-AgentRepoGraphifyUpdatePlan {
                     GraphStatus = 'not-checked'
                     ReportStatus = 'not-checked'
                     ExitCode = $null
+                }
+            )
+        }
+    }
+}
+
+function Get-AgentRepoEnsureAgentsMdPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+    $state = Get-AgentGuidanceState -RepositoryRoot $repositoryRoot
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'agents-md' `
+                -Status 'blocked' `
+                -Target $state.Path `
+                -Detail 'CMakeLists.txt is missing; C++ agent guidance is not applicable.'
+        )
+    }
+
+    if ($state.HasBrokenManagedBlock) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'agents-md' `
+                -Status 'blocked' `
+                -Target $state.Path `
+                -Detail $state.Detail
+        )
+    }
+
+    if (-not $state.Exists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'agents-md' `
+                -Status 'would-create' `
+                -Target $state.Path `
+                -Detail 'Would create AGENTS.md with concise C++ agent workflow guidance.' `
+                -Command 'agent-repo ensure-agents-md -Path <repo>'
+        )
+    }
+
+    if ($state.NeedsUpdate) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'agents-md' `
+                -Status 'would-merge' `
+                -Target $state.Path `
+                -Detail $state.Detail `
+                -Command 'agent-repo ensure-agents-md -Path <repo>'
+        )
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'agents-md' `
+            -Status 'skipped' `
+            -Target $state.Path `
+            -Detail $state.Detail
+    )
+}
+
+function Invoke-AgentRepoEnsureAgentsMdPlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'agents-md'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    switch ($step[0].Status) {
+        'would-create' {
+            return @(
+                Set-AgentGuidanceFile `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        'would-merge' {
+            return @(
+                Set-AgentGuidanceFile `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        'skipped' {
+            return @(
+                [pscustomobject]@{
+                    Id = 'agents-md'
+                    Status = 'skipped'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    BlockStatus = 'current'
+                }
+            )
+        }
+
+        default {
+            return @(
+                [pscustomobject]@{
+                    Id = 'agents-md'
+                    Status = 'blocked'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    BlockStatus = 'not-checked'
                 }
             )
         }
