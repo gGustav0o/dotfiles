@@ -47,6 +47,200 @@ function Get-AgentRepoDoctorResultById {
     return @($Result | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
 }
 
+function Get-AgentRepoIntegrationDoctorResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $items = @(
+        [pscustomobject]@{
+            Id = 'serena-project'
+            Name = 'Serena project'
+            Path = Join-Path $RepositoryRoot '.serena\project.yml'
+            FoundDetail = '.serena/project.yml found.'
+            MissingDetail = '.serena/project.yml is missing.'
+            Recommendation = 'Run agent-repo serena-index after root compile_commands.json is ready.'
+        }
+        [pscustomobject]@{
+            Id = 'serena-memories'
+            Name = 'Serena memories'
+            Path = Join-Path $RepositoryRoot '.serena\memories'
+            FoundDetail = '.serena/memories found.'
+            MissingDetail = '.serena/memories is missing.'
+            Recommendation = 'Run onboarding after project indexing if durable memories are needed.'
+        }
+        [pscustomobject]@{
+            Id = 'graphify-graph'
+            Name = 'Graphify graph'
+            Path = Join-Path $RepositoryRoot 'graphify-out\graph.json'
+            FoundDetail = 'graphify-out/graph.json found.'
+            MissingDetail = 'graphify-out/graph.json is missing.'
+            Recommendation = 'Run agent-repo graphify-update to create a code graph.'
+        }
+        [pscustomobject]@{
+            Id = 'graphify-report'
+            Name = 'Graphify report'
+            Path = Join-Path $RepositoryRoot 'graphify-out\GRAPH_REPORT.md'
+            FoundDetail = 'graphify-out/GRAPH_REPORT.md found.'
+            MissingDetail = 'graphify-out/GRAPH_REPORT.md is missing.'
+            Recommendation = ''
+        }
+        [pscustomobject]@{
+            Id = 'agents-md'
+            Name = 'AGENTS.md'
+            Path = Join-Path $RepositoryRoot 'AGENTS.md'
+            FoundDetail = 'AGENTS.md found.'
+            MissingDetail = 'AGENTS.md is missing.'
+            Recommendation = 'Run agent-repo ensure-agents-md to add concise agent workflow guidance.'
+        }
+        [pscustomobject]@{
+            Id = 'codex-dir'
+            Name = '.codex'
+            Path = Join-Path $RepositoryRoot '.codex'
+            FoundDetail = '.codex directory found.'
+            MissingDetail = '.codex directory is missing.'
+            Recommendation = ''
+        }
+        [pscustomobject]@{
+            Id = 'agents-dir'
+            Name = '.agents'
+            Path = Join-Path $RepositoryRoot '.agents'
+            FoundDetail = '.agents directory found.'
+            MissingDetail = '.agents directory is missing.'
+            Recommendation = ''
+        }
+    )
+
+    return @(
+        foreach ($item in $items) {
+            if ($item.Id -eq 'agents-md') {
+                $state = Get-AgentGuidanceState -RepositoryRoot $RepositoryRoot
+                $status = if (-not $state.Exists) {
+                    'missing'
+                }
+                elseif ($state.HasBrokenManagedBlock -or $state.NeedsUpdate) {
+                    'partial'
+                }
+                else {
+                    'found'
+                }
+
+                New-AgentRepositoryDoctorResult `
+                    -Id $item.Id `
+                    -Name $item.Name `
+                    -Status $status `
+                    -Detail $state.Detail `
+                    -Path $state.Path `
+                    -Recommendation $(if ($status -eq 'found') { '' } else { $item.Recommendation })
+
+                continue
+            }
+
+            $exists = Test-Path -LiteralPath $item.Path
+
+            New-AgentRepositoryDoctorResult `
+                -Id $item.Id `
+                -Name $item.Name `
+                -Status $(if ($exists) { 'found' } else { 'missing' }) `
+                -Detail $(if ($exists) { $item.FoundDetail } else { $item.MissingDetail }) `
+                -Path $item.Path `
+                -Recommendation $(if ($exists) { '' } else { $item.Recommendation })
+        }
+    )
+}
+
+function Get-AgentRepoHostSummaryResult {
+    [CmdletBinding()]
+    param()
+
+    $hostResults = @(Get-AgentToolDoctorResult)
+    $ready = Test-AgentToolDoctorPassed -Result $hostResults
+    $blocking = @(
+        $hostResults |
+            Where-Object {
+                $_.Required -and
+                $_.Status -in @('missing', 'partial', 'available-not-active', 'missing-workload', 'blocked', 'manual', 'error')
+            } |
+            Where-Object {
+                $_.Id -notin @('cl', 'link')
+            }
+    )
+
+    return [pscustomobject]@{
+        Ready = $ready
+        Results = $hostResults
+        Summary = New-AgentRepositoryDoctorResult `
+            -Id 'host-tools' `
+            -Name 'Host tools' `
+            -Status $(if ($ready) { 'pass' } else { 'fail' }) `
+            -Detail $(if ($ready) { 'Required host tools are ready.' } else { "Blocking host tool checks: $((@($blocking | Select-Object -ExpandProperty Id)) -join ', ')." }) `
+            -Recommendation $(if ($ready) { '' } else { 'Run scripts/agents/agent-tools.ps1 doctor -OfferInstall first.' })
+    }
+}
+
+function Get-AgentRepoNextStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $AllResults
+    )
+
+    if (-not $HostSummary.Ready) {
+        return 'Next step: run scripts/agents/agent-tools.ps1 doctor -OfferInstall.'
+    }
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return 'Next step: C++/CMake onboarding is not applicable until CMakeLists.txt exists.'
+    }
+
+    $generatedDatabase = @($AllResults | Where-Object { $_.Id -eq 'generated-compile-commands' } | Select-Object -First 1)
+    $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
+
+    if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
+        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test, agent-repo serena-index, agent-repo graphify-update, and agent-repo ensure-agents-md."
+    }
+
+    if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
+        return "Next step: run agent-repo publish-compile-commands -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf."
+    }
+
+    return "Next step: run agent-repo ensure-presets -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then run configure after presets are ready."
+}
+
+function Get-AgentRepoDoctorSnapshot {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string] $Path = '.'
+    )
+
+    $repositoryDoctor = Get-AgentRepositoryDoctorResult -Path $Path
+    $hostSummary = Get-AgentRepoHostSummaryResult
+    $results = New-Object System.Collections.Generic.List[object]
+
+    $results.AddRange([object[]] $repositoryDoctor.Results)
+    $results.Add($hostSummary.Summary)
+    $results.AddRange([object[]] (Get-AgentCMakeCodeIntelDoctorResult -RepositoryRoot $repositoryDoctor.RepositoryRoot -IsCMakeProject:$repositoryDoctor.Shape.HasCMakeLists))
+    $results.AddRange([object[]] (Get-AgentRepoIntegrationDoctorResult -RepositoryRoot $repositoryDoctor.RepositoryRoot))
+
+    $allResults = @($results.ToArray())
+
+    return [pscustomobject]@{
+        RepositoryDoctor = $repositoryDoctor
+        HostSummary = $hostSummary
+        Results = $allResults
+        NextStep = Get-AgentRepoNextStep -RepositoryDoctor $repositoryDoctor -HostSummary $hostSummary -AllResults $allResults
+    }
+}
+
 function Get-AgentRepoInitCppPlan {
     [CmdletBinding()]
     param(
@@ -504,6 +698,273 @@ function Get-AgentRepoWorkflow {
         Steps = $steps
         NextCommand = if ($nextStep.Count -gt 0) { $nextStep[0].Command } else { '' }
         Complete = $nextStep.Count -eq 0 -and @($steps | Where-Object { $_.Status -eq 'blocked' }).Count -eq 0
+    }
+}
+
+function Resolve-AgentRepoWorkflowUntilStepId {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands')]
+        [string] $Until
+    )
+
+    switch ($Until) {
+        'ensure-presets' { return 'cmake-presets' }
+        'configure' { return 'cmake-configure' }
+        'publish-compile-commands' { return 'publish-compile-commands' }
+    }
+}
+
+function Test-AgentRepoWorkflowRunStepAllowed {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    return $Id -in @('cmake-presets', 'cmake-configure', 'publish-compile-commands')
+}
+
+function Get-AgentRepoWorkflowRunStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [object[]] $ApplyResults = @()
+    )
+
+    if (@($ApplyResults | Where-Object { $_.Status -eq 'failed' }).Count -gt 0) {
+        return 'failed'
+    }
+
+    if (@($ApplyResults | Where-Object { $_.Status -eq 'blocked' }).Count -gt 0) {
+        return 'blocked'
+    }
+
+    if (@($ApplyResults | Where-Object { $_.Status -eq 'would-apply' }).Count -gt 0) {
+        return 'would-apply'
+    }
+
+    if (@($ApplyResults | Where-Object { $_.Status -eq 'applied' }).Count -gt 0) {
+        return 'applied'
+    }
+
+    if (@($ApplyResults | Where-Object { $_.Status -eq 'skipped' }).Count -gt 0) {
+        return 'skipped'
+    }
+
+    return 'blocked'
+}
+
+function New-AgentRepoWorkflowRunResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $StepId,
+
+        [Parameter(Mandatory = $true)]
+        [string] $StepName,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('applied', 'would-apply', 'skipped', 'blocked', 'failed')]
+        [string] $Status,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Command = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Detail = '',
+
+        [Parameter()]
+        [object[]] $ApplyResults = @()
+    )
+
+    return [pscustomobject]@{
+        StepId = $StepId
+        StepName = $StepName
+        Status = $Status
+        Command = $Command
+        Detail = $Detail
+        ApplyResults = @($ApplyResults)
+    }
+}
+
+function Invoke-AgentRepoWorkflowStep {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    if (-not (Test-AgentRepoWorkflowRunStepAllowed -Id $Step.Id)) {
+        return New-AgentRepoWorkflowRunResult `
+            -StepId $Step.Id `
+            -StepName $Step.Name `
+            -Status 'blocked' `
+            -Command $Step.Command `
+            -Detail "Step '$($Step.Id)' is outside the run-workflow allowlist."
+    }
+
+    $applyResults = switch ($Step.Id) {
+        'cmake-presets' {
+            $plan = @(Get-AgentRepoEnsurePresetsPlan -RepositoryDoctor $RepositoryDoctor)
+            @(Invoke-AgentRepoEnsurePresetsPlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
+        }
+
+        'cmake-configure' {
+            $plan = @(Get-AgentRepoConfigurePlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+            @(Invoke-AgentRepoConfigurePlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
+        }
+
+        'publish-compile-commands' {
+            $plan = @(Get-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor)
+            @(Invoke-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
+        }
+    }
+
+    $status = Get-AgentRepoWorkflowRunStatus -ApplyResults $applyResults
+    $detail = if ($applyResults.Count -gt 0) {
+        (@($applyResults | ForEach-Object { $_.Detail }) -join ' ')
+    }
+    else {
+        "Step '$($Step.Id)' produced no apply result."
+    }
+
+    return New-AgentRepoWorkflowRunResult `
+        -StepId $Step.Id `
+        -StepName $Step.Name `
+        -Status $status `
+        -Command $Step.Command `
+        -Detail $detail `
+        -ApplyResults $applyResults
+}
+
+function Invoke-AgentRepoWorkflow {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter()]
+        [string] $Path = '.',
+
+        [Parameter()]
+        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands')]
+        [string] $Until = 'publish-compile-commands',
+
+        [Parameter()]
+        [ValidateRange(1, 100)]
+        [int] $IterationLimit = 10
+    )
+
+    $targetStepId = Resolve-AgentRepoWorkflowUntilStepId -Until $Until
+    $runResults = New-Object System.Collections.Generic.List[object]
+    $complete = $false
+    $reachedUntil = $false
+    $stopDetail = ''
+    $latestSnapshot = $null
+    $latestWorkflow = $null
+
+    for ($iteration = 1; $iteration -le $IterationLimit; $iteration++) {
+        $latestSnapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $latestWorkflow = Get-AgentRepoWorkflow `
+            -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
+            -HostSummary $latestSnapshot.HostSummary
+
+        $workflowSteps = @($latestWorkflow.Steps)
+        $targetStep = @($workflowSteps | Where-Object { $_.Id -eq $targetStepId } | Select-Object -First 1)
+
+        if ($targetStep.Count -eq 0) {
+            $stopDetail = "Workflow target '$targetStepId' was not found."
+            $runResults.Add((New-AgentRepoWorkflowRunResult `
+                -StepId $targetStepId `
+                -StepName $Until `
+                -Status 'blocked' `
+                -Detail $stopDetail))
+            break
+        }
+
+        $pendingStep = @(
+            $workflowSteps |
+                Where-Object { $_.Order -le $targetStep[0].Order -and $_.Status -ne 'done' } |
+                Sort-Object Order |
+                Select-Object -First 1
+        )
+
+        if ($pendingStep.Count -eq 0) {
+            $complete = $true
+            $reachedUntil = $true
+            $stopDetail = "Reached workflow target '$Until'."
+            break
+        }
+
+        $step = $pendingStep[0]
+
+        if ($step.Status -eq 'blocked') {
+            $stopDetail = "Workflow step '$($step.Id)' is blocked: $($step.Detail)"
+            $runResults.Add((New-AgentRepoWorkflowRunResult `
+                -StepId $step.Id `
+                -StepName $step.Name `
+                -Status 'blocked' `
+                -Command $step.Command `
+                -Detail $stopDetail))
+            break
+        }
+
+        if ($step.Status -eq 'optional') {
+            $complete = $true
+            $stopDetail = "Stopped at optional workflow step '$($step.Id)'."
+            break
+        }
+
+        $result = Invoke-AgentRepoWorkflowStep `
+            -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
+            -HostSummary $latestSnapshot.HostSummary `
+            -Step $step `
+            -WhatIf:$WhatIfPreference
+
+        $runResults.Add($result)
+
+        if ($result.Status -in @('failed', 'blocked')) {
+            $stopDetail = $result.Detail
+            break
+        }
+
+        if ($WhatIfPreference) {
+            $stopDetail = 'WhatIf stops after the next planned step because repository state is unchanged.'
+            break
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($stopDetail)) {
+        $stopDetail = 'Stopped after reaching the workflow iteration limit.'
+    }
+
+    if ($null -eq $latestSnapshot -or $null -eq $latestWorkflow) {
+        $latestSnapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $latestWorkflow = Get-AgentRepoWorkflow `
+            -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
+            -HostSummary $latestSnapshot.HostSummary
+    }
+
+    $results = @($runResults.ToArray())
+    $failed = @($results | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+    return [pscustomobject]@{
+        RepositoryRoot = $latestSnapshot.RepositoryDoctor.RepositoryRoot
+        TargetPath = $latestSnapshot.RepositoryDoctor.TargetPath
+        Until = $Until
+        TargetStepId = $targetStepId
+        Complete = $complete -and $failed.Count -eq 0
+        ReachedUntil = $reachedUntil
+        StopDetail = $stopDetail
+        Results = $results
+        Workflow = $latestWorkflow
     }
 }
 
