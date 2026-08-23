@@ -1097,6 +1097,261 @@ function Format-AgentRepoWorkflowStatusNextText {
     return "Next step: inspect $($currentStep.Name) [$($currentStep.Id)]. $($currentStep.Detail)"
 }
 
+function New-AgentRepoHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('run', 'install', 'manual', 'docs', 'verify')]
+        [string] $Kind,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Title,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Command = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Detail = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $ToolId = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $ToolStatus = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $DocsUrl = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $DownloadUrl = ''
+    )
+
+    return [pscustomobject]@{
+        Kind = $Kind
+        Title = $Title
+        Command = $Command
+        Detail = $Detail
+        ToolId = $ToolId
+        ToolStatus = $ToolStatus
+        DocsUrl = $DocsUrl
+        DownloadUrl = $DownloadUrl
+    }
+}
+
+function Get-AgentRepoToolHandoffCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Tool
+    )
+
+    $suggestedCommands = @(Get-DotfilesObjectPropertyValue -Object $Tool -Name 'SuggestedCommands')
+
+    if ($suggestedCommands.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string] $suggestedCommands[0])) {
+        return [string] $suggestedCommands[0]
+    }
+
+    $installCommand = @(Get-DotfilesObjectPropertyValue -Object $Tool -Name 'InstallCommand')
+
+    if ($installCommand.Count -gt 0) {
+        return Format-AgentCommandLine -Command @($installCommand)
+    }
+
+    $remediationCommand = Get-DotfilesObjectPropertyValue -Object $Tool -Name 'RemediationCommand'
+
+    if (-not [string]::IsNullOrWhiteSpace([string] $remediationCommand)) {
+        return [string] $remediationCommand
+    }
+
+    return ''
+}
+
+function Get-AgentRepoToolHandoffDetail {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Tool
+    )
+
+    $parts = New-Object System.Collections.Generic.List[string]
+
+    foreach ($propertyName in @('Detail', 'ManualReason', 'InstallHint')) {
+        $value = Get-DotfilesObjectPropertyValue -Object $Tool -Name $propertyName
+
+        if (-not [string]::IsNullOrWhiteSpace([string] $value)) {
+            $parts.Add([string] $value)
+        }
+    }
+
+    return ($parts.ToArray() -join ' ')
+}
+
+function Get-AgentRepoBlockingHostTool {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $HostResults
+    )
+
+    return @(
+        $HostResults |
+            Where-Object {
+                $_.Required -and
+                $_.Status -in @('missing', 'partial', 'available-not-active', 'missing-workload', 'blocked', 'manual', 'error')
+            } |
+            Where-Object {
+                $_.Id -notin @('cl', 'link')
+            }
+    )
+}
+
+function Get-AgentRepoHostToolsHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $actions = New-Object System.Collections.Generic.List[object]
+
+    if (-not [string]::IsNullOrWhiteSpace($Step.Command)) {
+        $actions.Add((New-AgentRepoHandoffAction `
+            -Kind 'run' `
+            -Title 'Inspect host tools' `
+            -Command $Step.Command `
+            -Detail 'Run the host tool doctor to see installable tools, manual tools, and MSVC Developer Shell state.'))
+    }
+
+    foreach ($tool in Get-AgentRepoBlockingHostTool -HostResults @($HostSummary.Results)) {
+        $command = Get-AgentRepoToolHandoffCommand -Tool $tool
+        $kind = if ($tool.AutoInstallable) { 'install' } else { 'manual' }
+
+        $actions.Add((New-AgentRepoHandoffAction `
+            -Kind $kind `
+            -Title "Resolve $($tool.Name)" `
+            -Command $command `
+            -Detail (Get-AgentRepoToolHandoffDetail -Tool $tool) `
+            -ToolId $tool.Id `
+            -ToolStatus $tool.Status `
+            -DocsUrl $tool.DocsUrl `
+            -DownloadUrl $tool.DownloadUrl))
+    }
+
+    return @($actions.ToArray())
+}
+
+function Get-AgentRepoDefaultHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Step.Command)) {
+        return @()
+    }
+
+    $kind = if ($Step.AutoRunLevel -eq 'manual') { 'manual' } else { 'run' }
+    $title = if ($Step.Status -eq 'blocked') { "Resolve $($Step.Name)" } else { "Run $($Step.Name)" }
+
+    return @(
+        New-AgentRepoHandoffAction `
+            -Kind $kind `
+            -Title $title `
+            -Command $Step.Command `
+            -Detail $Step.Detail
+    )
+}
+
+function Get-AgentRepoWorkflowHandoff {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [object] $WorkflowStatus
+    )
+
+    $currentStep = $WorkflowStatus.CurrentStep
+    $actions = @()
+    $summary = ''
+    $handoffStatus = ''
+
+    if ($WorkflowStatus.Complete) {
+        $handoffStatus = 'complete'
+        $summary = 'No handoff is needed; the workflow has no required actionable step.'
+    }
+    elseif ($null -eq $currentStep) {
+        $handoffStatus = 'idle'
+        $summary = 'No handoff is available because the workflow has no current step.'
+    }
+    else {
+        $handoffStatus = if ($currentStep.AutoRunLevel -eq 'manual') {
+            'manual'
+        }
+        elseif ($currentStep.Status -eq 'blocked') {
+            'blocked'
+        }
+        elseif ($currentStep.Status -eq 'optional') {
+            'optional'
+        }
+        else {
+            'actionable'
+        }
+
+        $summary = switch ($handoffStatus) {
+            'manual' { "Manual handoff required for '$($currentStep.Id)'." }
+            'blocked' { "Workflow is blocked at '$($currentStep.Id)'." }
+            'optional' { "Workflow is at optional step '$($currentStep.Id)'." }
+            default { "Workflow step '$($currentStep.Id)' can be run from the terminal." }
+        }
+
+        $actions = if ($currentStep.Id -eq 'host-tools') {
+            Get-AgentRepoHostToolsHandoffAction -Step $currentStep -HostSummary $HostSummary
+        }
+        else {
+            Get-AgentRepoDefaultHandoffAction -Step $currentStep
+        }
+    }
+
+    $verifyCommand = New-AgentRepoWorkflowCommand -RepositoryRoot $RepositoryDoctor.RepositoryRoot -Command 'status'
+
+    if (-not $WorkflowStatus.Complete) {
+        $actions = @($actions) + @(
+            New-AgentRepoHandoffAction `
+                -Kind 'verify' `
+                -Title 'Verify workflow state' `
+                -Command $verifyCommand `
+                -Detail 'Run this after completing the handoff action.'
+        )
+    }
+
+    return [pscustomobject]@{
+        RepositoryRoot = $RepositoryDoctor.RepositoryRoot
+        TargetPath = $RepositoryDoctor.TargetPath
+        Status = $handoffStatus
+        Summary = $summary
+        Detail = $WorkflowStatus.Detail
+        CurrentStep = $currentStep
+        Actions = @($actions)
+        VerifyCommand = if ($WorkflowStatus.Complete) { '' } else { $verifyCommand }
+        WorkflowStatus = $WorkflowStatus
+    }
+}
+
 function Resolve-AgentRepoWorkflowUntilStepId {
     [CmdletBinding()]
     param(

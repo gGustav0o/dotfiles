@@ -78,6 +78,77 @@ Invoke-AgentRepoTest -Name 'workflow step specs expose stable automation policy'
     Assert-AgentRepoTestTrue -Condition (-not (Test-AgentRepoWorkflowRunStepAllowed -Id 'graphify-graph' -IncludeExplicit)) -Message 'manual step should stay blocked by run-workflow.'
 }
 
+Invoke-AgentRepoTest -Name 'handoff exposes host tool blockers from tool metadata' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $repositoryDoctor = Get-AgentRepositoryDoctorResult -Path $fixtureRoot
+        $hostResults = @(
+            New-AgentToolResult `
+                -Id 'cmake' `
+                -Name 'CMake' `
+                -Status 'missing' `
+                -Required $true `
+                -Detail 'Command is missing.' `
+                -AutoInstallable $true `
+                -InstallCommand @('winget', 'install', '--id', 'Kitware.CMake') `
+                -DocsUrl 'https://cmake.org/download/'
+            New-AgentToolResult `
+                -Id 'msvc-devshell' `
+                -Name 'MSVC Developer Shell' `
+                -Status 'available-not-active' `
+                -Required $true `
+                -Detail 'Developer shell is not active.' `
+                -SuggestedCommands @('vsdev') `
+                -DocsUrl 'https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line'
+        )
+        $hostSummary = [pscustomobject]@{
+            Ready = $false
+            Results = $hostResults
+            Summary = New-AgentRepositoryDoctorResult `
+                -Id 'host-tools' `
+                -Name 'Host tools' `
+                -Status 'fail' `
+                -Detail 'Blocking host tool checks: cmake, msvc-devshell.' `
+                -Recommendation 'Run scripts/agents/agent-tools.ps1 doctor -OfferInstall first.'
+        }
+        $workflow = Get-AgentRepoWorkflow -RepositoryDoctor $repositoryDoctor -HostSummary $hostSummary
+        $status = Get-AgentRepoWorkflowStatus -RepositoryDoctor $repositoryDoctor -HostSummary $hostSummary -Workflow $workflow
+        $handoff = Get-AgentRepoWorkflowHandoff -RepositoryDoctor $repositoryDoctor -HostSummary $hostSummary -WorkflowStatus $status
+        $actions = @($handoff.Actions)
+
+        Assert-AgentRepoTestEqual -Actual $handoff.Status -Expected 'manual' -Message 'Host tools should require manual handoff.'
+        Assert-AgentRepoTestEqual -Actual $handoff.CurrentStep.Id -Expected 'host-tools' -Message 'Handoff should target host tools.'
+        Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.ToolId -eq 'cmake' -and $_.Kind -eq 'install' }).Count -eq 1) -Message 'CMake action should be installable.'
+        Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.ToolId -eq 'msvc-devshell' -and $_.Command -eq 'vsdev' }).Count -eq 1) -Message 'MSVC handoff should include the suggested command.'
+        Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.Kind -eq 'verify' }).Count -eq 1) -Message 'Handoff should include verification action.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'handoff exposes blocked CMake step without duplicating diagnostics' -Body {
+    $fixtureRoot = New-AgentRepoTestNonCMakeFixture
+
+    try {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $handoff = Get-AgentRepoWorkflowHandoff `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -WorkflowStatus $snapshot.WorkflowStatus
+        $actions = @($handoff.Actions)
+
+        Assert-AgentRepoTestEqual -Actual $handoff.Status -Expected 'blocked' -Message 'Non-CMake fixture should produce blocked handoff.'
+        Assert-AgentRepoTestEqual -Actual $handoff.CurrentStep.Id -Expected 'cmake-presets' -Message 'Blocked step should be presets.'
+        Assert-AgentRepoTestTrue -Condition $handoff.Detail.Contains('CMakeLists.txt is missing') -Message 'Handoff should reuse workflow detail.'
+        Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.Kind -eq 'verify' }).Count -eq 1) -Message 'Blocked handoff should include verification action.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
 Invoke-AgentRepoTest -Name 'run-next WhatIf plans only the current safe step' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 

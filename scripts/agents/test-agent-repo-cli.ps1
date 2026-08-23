@@ -117,6 +117,24 @@ Invoke-AgentRepoTest -Name 'next JSON keeps current and next step aligned' -Body
     }
 }
 
+Invoke-AgentRepoTest -Name 'handoff JSON exposes current blocked step and verification action' -Body {
+    $fixtureRoot = New-AgentRepoTestNonCMakeFixture
+
+    try {
+        $result = Invoke-AgentRepoCliTestCommand -ArgumentList @('handoff', '-Path', $fixtureRoot, '-Json')
+        $json = ConvertFrom-AgentRepoCliJson -Result $result
+        $actions = @($json.Actions)
+
+        Assert-AgentRepoTestEqual -Actual $result.ExitCode -Expected 0 -Message 'handoff -Json should exit successfully.'
+        Assert-AgentRepoTestEqual -Actual $json.Status -Expected 'blocked' -Message 'Non-CMake fixture should be blocked.'
+        Assert-AgentRepoTestEqual -Actual $json.CurrentStep.Id -Expected 'cmake-presets' -Message 'Handoff should expose the current step.'
+        Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.Kind -eq 'verify' }).Count -eq 1) -Message 'Handoff should include verify action.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
 Invoke-AgentRepoTest -Name 'run-next WhatIf JSON is clean and leaves files unchanged' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 

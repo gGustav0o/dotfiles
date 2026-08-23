@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'status', 'next', 'workflow', 'run-next', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
+    [ValidateSet('doctor', 'status', 'next', 'handoff', 'workflow', 'run-next', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -117,6 +117,42 @@ function Write-AgentRepoWorkflowRunResultTable {
         -ErrorStatuses @('failed', 'blocked')
 }
 
+function Write-AgentRepoHandoff {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Handoff
+    )
+
+    Write-Host ''
+    Write-Host "Repository handoff: $($Handoff.RepositoryRoot)"
+    Write-Host "State: $($Handoff.Status)"
+    Write-Host $Handoff.Summary
+
+    if ($null -ne $Handoff.CurrentStep) {
+        Write-Host "Current step: $($Handoff.CurrentStep.Id) [$($Handoff.CurrentStep.Status)]"
+        Write-Host "Policy: $($Handoff.CurrentStep.AutoRunLevel)"
+        Write-Host "Detail: $($Handoff.CurrentStep.Detail)"
+    }
+
+    $actions = @($Handoff.Actions)
+
+    if ($actions.Count -gt 0) {
+        Write-Host ''
+        Write-DotfilesResultTable `
+            -Results $actions `
+            -Columns Kind, Title, Command, Detail `
+            -StatusForegroundColors @{
+                run = [System.ConsoleColor]::Yellow
+                install = [System.ConsoleColor]::DarkYellow
+                manual = [System.ConsoleColor]::DarkYellow
+                docs = [System.ConsoleColor]::DarkGray
+                verify = [System.ConsoleColor]::Green
+            } `
+            -ErrorStatuses @()
+    }
+}
+
 function Invoke-AgentRepoCliOperation {
     [CmdletBinding()]
     param(
@@ -218,6 +254,23 @@ switch ($Command) {
             Write-Host ''
             Write-Host "Repository next step: $($status.RepositoryRoot)"
             Write-AgentRepoNextStep -Status $status
+        }
+
+        exit 0
+    }
+
+    'handoff' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $handoff = Get-AgentRepoWorkflowHandoff `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -WorkflowStatus $snapshot.WorkflowStatus
+
+        if ($Json) {
+            $handoff | ConvertTo-Json -Depth 8
+        }
+        else {
+            Write-AgentRepoHandoff -Handoff $handoff
         }
 
         exit 0
