@@ -657,14 +657,21 @@ function Test-ExternalCommand {
         [string[]] $ArgumentList,
 
         [Parameter()]
+        [string[]] $AdditionalPath = @(),
+
+        [Parameter()]
+        [ValidateSet('fail', 'warn')]
+        [string] $UnavailableStatus = 'fail',
+
+        [Parameter()]
         [ValidateRange(1, 3600)]
         [int] $TimeoutSeconds = 30
     )
 
-    $commandInfo = Get-Command $Name -ErrorAction SilentlyContinue
+    $commandInfo = Resolve-DotfilesExternalCommand -Name $Name -AdditionalPath $AdditionalPath
 
-    if ($null -eq $commandInfo) {
-        return New-CheckResult -Name $Name -Status 'fail' -Detail 'Command is not available on PATH.'
+    if (-not $commandInfo.Found) {
+        return New-CheckResult -Name $Name -Status $UnavailableStatus -Detail $commandInfo.Detail
     }
 
     $commandResult = Invoke-DotfilesExternalCommand `
@@ -688,6 +695,28 @@ function Test-ExternalCommand {
     }
 
     return New-CheckResult -Name $Name -Status 'pass' -Detail $commandInfo.Source
+}
+
+function Get-OhMyPoshExecutableCandidatePath {
+    [CmdletBinding()]
+    param()
+
+    $roots = @(
+        $env:LOCALAPPDATA,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)}
+    )
+
+    return @(
+        foreach ($root in $roots) {
+            if ([string]::IsNullOrWhiteSpace($root)) {
+                continue
+            }
+
+            Join-Path $root 'Programs\oh-my-posh\bin\oh-my-posh.exe'
+            Join-Path $root 'oh-my-posh\bin\oh-my-posh.exe'
+        }
+    )
 }
 
 function Convert-DotfilesPathToLuaLiteralValue {
@@ -1130,6 +1159,8 @@ if (Test-Path -LiteralPath $paths.Source.OhMyPoshConfig) {
     $ohMyPoshResult = Test-ExternalCommand `
         -Name 'oh-my-posh' `
         -ArgumentList @('config', 'export', '--config', $paths.Source.OhMyPoshConfig, '--format', 'json') `
+        -AdditionalPath @(Get-OhMyPoshExecutableCandidatePath) `
+        -UnavailableStatus 'warn' `
         -TimeoutSeconds 30
     $results.Add((New-CheckResult -Name 'Oh My Posh config' -Status $ohMyPoshResult.Status -Detail $ohMyPoshResult.Detail))
 }

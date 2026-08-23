@@ -339,16 +339,17 @@ function Test-AgentCommandTool {
         [object] $Spec
     )
 
-    $command = Get-Command $Spec.Command -ErrorAction SilentlyContinue
+    $commandResolution = Resolve-DotfilesExternalCommand -Name $Spec.Command
+    $command = $commandResolution.Command
     $metadata = Get-AgentToolSpecResultMetadata -Spec $Spec
 
-    if ($null -eq $command) {
+    if (-not $commandResolution.Found -or $null -eq $command) {
         return New-AgentToolResult `
             -Id $Spec.Id `
             -Name $Spec.Name `
             -Status 'missing' `
             -Required ([bool] $Spec.Required) `
-            -Detail "Command '$($Spec.Command)' is not available on PATH." `
+            -Detail $commandResolution.Detail `
             @metadata
     }
 

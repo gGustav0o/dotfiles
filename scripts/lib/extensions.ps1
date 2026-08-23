@@ -678,13 +678,13 @@ function Get-DotfilesExtensionDetection {
     $wingetPackageId = Get-DotfilesObjectPropertyValue -Object $install -Name 'id'
 
     if (-not [string]::IsNullOrWhiteSpace($detectCommand)) {
-        $command = Get-Command $detectCommand -ErrorAction SilentlyContinue
+        $command = Resolve-DotfilesExternalCommand -Name $detectCommand
 
-        if ($null -ne $command) {
+        if ($command.Found) {
             return [pscustomobject]@{
                 Found  = $true
                 Source = $command.Source
-                Detail = $command.Source
+                Detail = $command.Detail
             }
         }
 
@@ -703,7 +703,7 @@ function Get-DotfilesExtensionDetection {
         return [pscustomobject]@{
             Found  = $false
             Source = $null
-            Detail = "Command '$detectCommand' is not available on PATH."
+            Detail = $command.Detail
         }
     }
 
@@ -827,6 +827,110 @@ function Get-DotfilesOutputTail {
     }
 
     return @($lines | Select-Object -Last $LineLimit)
+}
+
+function Test-DotfilesWindowsAppsCommandPath {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        return $false
+    }
+
+    $windowsApps = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+
+    try {
+        $fullPath = [System.IO.Path]::GetFullPath($Path)
+        $windowsAppsPath = [System.IO.Path]::GetFullPath($windowsApps)
+    }
+    catch {
+        return $false
+    }
+
+    return $fullPath.StartsWith($windowsAppsPath.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-DotfilesExternalCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter()]
+        [string[]] $AdditionalPath = @()
+    )
+
+    $skippedWindowsAppsShims = New-Object System.Collections.Generic.List[string]
+    $candidates = @(Get-Command -All $Name -ErrorAction SilentlyContinue)
+
+    foreach ($candidate in $candidates) {
+        if ($candidate.CommandType -notin @(
+            [System.Management.Automation.CommandTypes]::Application,
+            [System.Management.Automation.CommandTypes]::ExternalScript
+        )) {
+            continue
+        }
+
+        $source = [string] $candidate.Source
+
+        if (Test-DotfilesWindowsAppsCommandPath -Path $source) {
+            $skippedWindowsAppsShims.Add($source)
+            continue
+        }
+
+        return [pscustomobject]@{
+            Found = $true
+            Command = $candidate
+            Source = $source
+            IsAdditionalPath = $false
+            SkippedWindowsAppsShims = @($skippedWindowsAppsShims.ToArray())
+            Detail = $source
+        }
+    }
+
+    foreach ($path in @($AdditionalPath)) {
+        if ([string]::IsNullOrWhiteSpace($path)) {
+            continue
+        }
+
+        $resolvedPath = Resolve-DotfilesFullPath -Path $path
+
+        if (Test-DotfilesWindowsAppsCommandPath -Path $resolvedPath) {
+            $skippedWindowsAppsShims.Add($resolvedPath)
+            continue
+        }
+
+        if (Test-Path -LiteralPath $resolvedPath -PathType Leaf) {
+            return [pscustomobject]@{
+                Found = $true
+                Command = $null
+                Source = $resolvedPath
+                IsAdditionalPath = $true
+                SkippedWindowsAppsShims = @($skippedWindowsAppsShims.ToArray())
+                Detail = $resolvedPath
+            }
+        }
+    }
+
+    $detail = if ($skippedWindowsAppsShims.Count -gt 0) {
+        "Only WindowsApps app execution aliases were found for '$Name'; install a launchable executable or fix PATH. Skipped: $((@($skippedWindowsAppsShims.ToArray())) -join ', ')"
+    }
+    else {
+        "Command '$Name' is not available on PATH."
+    }
+
+    return [pscustomobject]@{
+        Found = $false
+        Command = $null
+        Source = ''
+        IsAdditionalPath = $false
+        SkippedWindowsAppsShims = @($skippedWindowsAppsShims.ToArray())
+        Detail = $detail
+    }
 }
 
 function New-DotfilesExternalCommandResult {
