@@ -390,6 +390,171 @@ function Get-AgentRepoPlanStepById {
     return @($Plan | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
 }
 
+function New-AgentRepoWorkflowStepSpec {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [int] $Order,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Name,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $CommandName = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $ExternalCommand = '',
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('safe', 'explicit', 'manual')]
+        [string] $AutoRunLevel,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $UntilAlias = '',
+
+        [Parameter()]
+        [bool] $OptionalWhenNoTests = $false
+    )
+
+    return [pscustomobject]@{
+        Order = $Order
+        Id = $Id
+        Name = $Name
+        CommandName = $CommandName
+        ExternalCommand = $ExternalCommand
+        AutoRunLevel = $AutoRunLevel
+        UntilAlias = $UntilAlias
+        OptionalWhenNoTests = $OptionalWhenNoTests
+    }
+}
+
+function Get-AgentRepoWorkflowStepSpec {
+    [CmdletBinding()]
+    param()
+
+    return @(
+        New-AgentRepoWorkflowStepSpec `
+            -Order 1 `
+            -Id 'host-tools' `
+            -Name 'Host tools' `
+            -ExternalCommand 'scripts/agents/agent-tools.ps1 doctor -OfferInstall' `
+            -AutoRunLevel 'manual'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 2 `
+            -Id 'repository-doctor' `
+            -Name 'Repository doctor' `
+            -AutoRunLevel 'safe'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 3 `
+            -Id 'cmake-presets' `
+            -Name 'Ensure CMake presets' `
+            -CommandName 'ensure-presets' `
+            -AutoRunLevel 'safe' `
+            -UntilAlias 'ensure-presets'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 4 `
+            -Id 'cmake-configure' `
+            -Name 'Configure code-intel tree' `
+            -CommandName 'configure' `
+            -AutoRunLevel 'safe' `
+            -UntilAlias 'configure'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 5 `
+            -Id 'publish-compile-commands' `
+            -Name 'Publish compile commands' `
+            -CommandName 'publish-compile-commands' `
+            -AutoRunLevel 'safe' `
+            -UntilAlias 'publish-compile-commands'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 6 `
+            -Id 'cmake-build' `
+            -Name 'Build code-intel preset' `
+            -CommandName 'build' `
+            -AutoRunLevel 'explicit'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 7 `
+            -Id 'cmake-test' `
+            -Name 'Run CTest preset' `
+            -CommandName 'test' `
+            -AutoRunLevel 'explicit' `
+            -OptionalWhenNoTests $true
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 8 `
+            -Id 'serena-project' `
+            -Name 'Index Serena project' `
+            -CommandName 'serena-index' `
+            -AutoRunLevel 'manual'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 9 `
+            -Id 'graphify-graph' `
+            -Name 'Update Graphify graph' `
+            -CommandName 'graphify-update' `
+            -AutoRunLevel 'manual'
+
+        New-AgentRepoWorkflowStepSpec `
+            -Order 10 `
+            -Id 'agents-md' `
+            -Name 'Ensure AGENTS.md guidance' `
+            -CommandName 'ensure-agents-md' `
+            -AutoRunLevel 'manual'
+    )
+}
+
+function Get-AgentRepoWorkflowStepSpecById {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    return @(Get-AgentRepoWorkflowStepSpec | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
+}
+
+function Get-AgentRepoWorkflowStepSpecByUntilAlias {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $UntilAlias
+    )
+
+    return @(Get-AgentRepoWorkflowStepSpec | Where-Object { $_.UntilAlias -eq $UntilAlias } | Select-Object -First 1)
+}
+
+function Get-AgentRepoWorkflowStepCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Spec,
+
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Spec.ExternalCommand)) {
+        return $Spec.ExternalCommand
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Spec.CommandName)) {
+        return ''
+    }
+
+    return New-AgentRepoWorkflowCommand -RepositoryRoot $RepositoryRoot -Command $Spec.CommandName
+}
+
 function New-AgentRepoWorkflowStep {
     [CmdletBinding()]
     param(
@@ -420,7 +585,15 @@ function New-AgentRepoWorkflowStep {
 
         [Parameter()]
         [AllowEmptyString()]
-        [string] $PlanStatus = ''
+        [string] $PlanStatus = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $AutoRunLevel = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $UntilAlias = ''
     )
 
     return [pscustomobject]@{
@@ -432,6 +605,8 @@ function New-AgentRepoWorkflowStep {
         Target = $Target
         Detail = $Detail
         PlanStatus = $PlanStatus
+        AutoRunLevel = $AutoRunLevel
+        UntilAlias = $UntilAlias
     }
 }
 
@@ -465,7 +640,15 @@ function New-AgentRepoWorkflowCandidate {
 
         [Parameter()]
         [AllowEmptyString()]
-        [string] $PlanStatus = ''
+        [string] $PlanStatus = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $AutoRunLevel = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $UntilAlias = ''
     )
 
     return [pscustomobject]@{
@@ -477,6 +660,8 @@ function New-AgentRepoWorkflowCandidate {
         Target = $Target
         Detail = $Detail
         PlanStatus = $PlanStatus
+        AutoRunLevel = $AutoRunLevel
+        UntilAlias = $UntilAlias
     }
 }
 
@@ -484,16 +669,13 @@ function Convert-AgentRepoPlanStepToWorkflowCandidate {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [int] $Order,
-
-        [Parameter(Mandatory = $true)]
-        [string] $Name,
+        [object] $Spec,
 
         [Parameter(Mandatory = $true)]
         [object] $Step,
 
         [Parameter(Mandatory = $true)]
-        [string] $Command,
+        [string] $RepositoryRoot,
 
         [Parameter()]
         [switch] $Optional
@@ -513,14 +695,16 @@ function Convert-AgentRepoPlanStepToWorkflowCandidate {
     }
 
     return New-AgentRepoWorkflowCandidate `
-        -Order $Order `
+        -Order $Spec.Order `
         -Id $Step.Id `
-        -Name $Name `
+        -Name $Spec.Name `
         -State $state `
-        -Command $(if ($state -eq 'done') { '' } else { $Command }) `
+        -Command $(if ($state -eq 'done') { '' } else { Get-AgentRepoWorkflowStepCommand -Spec $Spec -RepositoryRoot $RepositoryRoot }) `
         -Target $Step.Target `
         -Detail $detail `
-        -PlanStatus $Step.Status
+        -PlanStatus $Step.Status `
+        -AutoRunLevel $Spec.AutoRunLevel `
+        -UntilAlias $Spec.UntilAlias
 }
 
 function Convert-AgentRepoWorkflowCandidateToStep {
@@ -554,7 +738,9 @@ function Convert-AgentRepoWorkflowCandidateToStep {
         -Command $Candidate.Command `
         -Target $Candidate.Target `
         -Detail $Candidate.Detail `
-        -PlanStatus $Candidate.PlanStatus
+        -PlanStatus $Candidate.PlanStatus `
+        -AutoRunLevel $Candidate.AutoRunLevel `
+        -UntilAlias $Candidate.UntilAlias
 }
 
 function New-AgentRepoWorkflowCommand {
@@ -607,83 +793,88 @@ function Get-AgentRepoWorkflow {
 
     $repositoryRoot = $RepositoryDoctor.RepositoryRoot
     $candidates = New-Object System.Collections.Generic.List[object]
+    $specs = @{}
+
+    foreach ($spec in Get-AgentRepoWorkflowStepSpec) {
+        $specs[$spec.Id] = $spec
+    }
+
+    $hostToolsSpec = $specs['host-tools']
+    $repositoryDoctorSpec = $specs['repository-doctor']
 
     $candidates.Add((New-AgentRepoWorkflowCandidate `
-        -Order 1 `
-        -Id 'host-tools' `
-        -Name 'Host tools' `
+        -Order $hostToolsSpec.Order `
+        -Id $hostToolsSpec.Id `
+        -Name $hostToolsSpec.Name `
         -State $(if ($HostSummary.Ready) { 'done' } else { 'actionable' }) `
-        -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall' `
+        -Command (Get-AgentRepoWorkflowStepCommand -Spec $hostToolsSpec -RepositoryRoot $repositoryRoot) `
         -Target $repositoryRoot `
         -Detail $HostSummary.Summary.Detail `
-        -PlanStatus $HostSummary.Summary.Status))
+        -PlanStatus $HostSummary.Summary.Status `
+        -AutoRunLevel $hostToolsSpec.AutoRunLevel `
+        -UntilAlias $hostToolsSpec.UntilAlias))
 
     $candidates.Add((New-AgentRepoWorkflowCandidate `
-        -Order 2 `
-        -Id 'repository-doctor' `
-        -Name 'Repository doctor' `
+        -Order $repositoryDoctorSpec.Order `
+        -Id $repositoryDoctorSpec.Id `
+        -Name $repositoryDoctorSpec.Name `
         -State 'done' `
-        -Command '' `
+        -Command (Get-AgentRepoWorkflowStepCommand -Spec $repositoryDoctorSpec -RepositoryRoot $repositoryRoot) `
         -Target $repositoryRoot `
         -Detail 'Repository snapshot resolved.' `
-        -PlanStatus 'pass'))
+        -PlanStatus 'pass' `
+        -AutoRunLevel $repositoryDoctorSpec.AutoRunLevel `
+        -UntilAlias $repositoryDoctorSpec.UntilAlias))
 
     $ensurePresetsPlan = @(Get-AgentRepoEnsurePresetsPlan -RepositoryDoctor $RepositoryDoctor)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 3 `
-        -Name 'Ensure CMake presets' `
+        -Spec $specs['cmake-presets'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $ensurePresetsPlan -Id 'cmake-presets') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'ensure-presets')))
+        -RepositoryRoot $repositoryRoot))
 
     $configurePlan = @(Get-AgentRepoConfigurePlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 4 `
-        -Name 'Configure code-intel tree' `
+        -Spec $specs['cmake-configure'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $configurePlan -Id 'cmake-configure') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'configure')))
+        -RepositoryRoot $repositoryRoot))
 
     $publishPlan = @(Get-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 5 `
-        -Name 'Publish compile commands' `
+        -Spec $specs['publish-compile-commands'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $publishPlan -Id 'publish-compile-commands') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'publish-compile-commands')))
+        -RepositoryRoot $repositoryRoot))
 
     $buildPlan = @(Get-AgentRepoBuildPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 6 `
-        -Name 'Build code-intel preset' `
+        -Spec $specs['cmake-build'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $buildPlan -Id 'cmake-build') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'build')))
+        -RepositoryRoot $repositoryRoot))
 
     $testPlan = @(Get-AgentRepoTestPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $testSpec = $specs['cmake-test']
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 7 `
-        -Name 'Run CTest preset' `
+        -Spec $testSpec `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $testPlan -Id 'cmake-test') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'test') `
-        -Optional:(-not $RepositoryDoctor.Shape.HasTestsDirectory)))
+        -RepositoryRoot $repositoryRoot `
+        -Optional:($testSpec.OptionalWhenNoTests -and -not $RepositoryDoctor.Shape.HasTestsDirectory)))
 
     $serenaPlan = @(Get-AgentRepoSerenaIndexPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 8 `
-        -Name 'Index Serena project' `
+        -Spec $specs['serena-project'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $serenaPlan -Id 'serena-project') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'serena-index')))
+        -RepositoryRoot $repositoryRoot))
 
     $graphifyPlan = @(Get-AgentRepoGraphifyUpdatePlan -RepositoryDoctor $RepositoryDoctor)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 9 `
-        -Name 'Update Graphify graph' `
+        -Spec $specs['graphify-graph'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $graphifyPlan -Id 'graphify-graph') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'graphify-update')))
+        -RepositoryRoot $repositoryRoot))
 
     $agentsMdPlan = @(Get-AgentRepoEnsureAgentsMdPlan -RepositoryDoctor $RepositoryDoctor)
     $candidates.Add((Convert-AgentRepoPlanStepToWorkflowCandidate `
-        -Order 10 `
-        -Name 'Ensure AGENTS.md guidance' `
+        -Spec $specs['agents-md'] `
         -Step (Get-AgentRepoWorkflowPlanStep -Plan $agentsMdPlan -Id 'agents-md') `
-        -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $repositoryRoot -Command 'ensure-agents-md')))
+        -RepositoryRoot $repositoryRoot))
 
     $nextAssigned = $false
     $steps = @(
@@ -709,11 +900,13 @@ function Resolve-AgentRepoWorkflowUntilStepId {
         [string] $Until
     )
 
-    switch ($Until) {
-        'ensure-presets' { return 'cmake-presets' }
-        'configure' { return 'cmake-configure' }
-        'publish-compile-commands' { return 'publish-compile-commands' }
+    $spec = @(Get-AgentRepoWorkflowStepSpecByUntilAlias -UntilAlias $Until)
+
+    if ($spec.Count -eq 0) {
+        throw "Workflow target alias '$Until' is not defined."
     }
+
+    return $spec[0].Id
 }
 
 function Test-AgentRepoWorkflowRunStepAllowed {
@@ -723,7 +916,9 @@ function Test-AgentRepoWorkflowRunStepAllowed {
         [string] $Id
     )
 
-    return $Id -in @('cmake-presets', 'cmake-configure', 'publish-compile-commands')
+    $spec = @(Get-AgentRepoWorkflowStepSpecById -Id $Id)
+
+    return $spec.Count -gt 0 -and $spec[0].AutoRunLevel -eq 'safe'
 }
 
 function Get-AgentRepoWorkflowRunStatus {
