@@ -6,9 +6,10 @@ Runs read-only validation checks for the terminal dotfiles repository.
 Validates PowerShell syntax, profile module references, WezTerm configuration,
 Oh My Posh configuration, and current install target state.
 
-The script does not create, move, delete, or modify files. Install target checks
-are warnings by default so the repository can be checked before installation.
-Use -StrictInstallState to make missing or conflicting live links fail.
+The script does not create, move, delete, or modify repository files. Some checks
+use temporary fixtures. Install target checks are warnings by default so the
+repository can be checked before installation. Use -StrictInstallState to make
+missing or conflicting live links fail.
 
 .PARAMETER StrictInstallState
 Treats missing or conflicting installed links as failures instead of warnings.
@@ -501,6 +502,28 @@ function Get-ProfileLoaderModuleReferences {
     )
 }
 
+function Resolve-CheckPowerShellRunner {
+    [CmdletBinding()]
+    param()
+
+    $currentRunnerName = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $currentRunner = Join-Path $PSHOME $currentRunnerName
+
+    if (Test-Path -LiteralPath $currentRunner -PathType Leaf) {
+        return $currentRunner
+    }
+
+    foreach ($name in @('pwsh', 'powershell.exe')) {
+        $runner = Get-Command $name -ErrorAction SilentlyContinue
+
+        if ($null -ne $runner -and (Test-Path -LiteralPath $runner.Source -PathType Leaf)) {
+            return $runner.Source
+        }
+    }
+
+    return ''
+}
+
 function Invoke-CpuTemperatureProbe {
     [CmdletBinding()]
     param(
@@ -512,18 +535,14 @@ function Invoke-CpuTemperatureProbe {
         return $null
     }
 
-    $runner = Get-Command pwsh -ErrorAction SilentlyContinue
+    $runner = Resolve-CheckPowerShellRunner
 
-    if ($null -eq $runner) {
-        $runner = Get-Command powershell.exe -ErrorAction SilentlyContinue
-    }
-
-    if ($null -eq $runner) {
+    if ([string]::IsNullOrWhiteSpace($runner)) {
         return $null
     }
 
     $commandResult = Invoke-DotfilesExternalCommand `
-        -FilePath $runner.Source `
+        -FilePath $runner `
         -ArgumentList @(
             '-NoLogo',
             '-NoProfile',
@@ -549,6 +568,66 @@ function Invoke-CpuTemperatureProbe {
     }
 
     return $temperature
+}
+
+function Test-AgentRepoWorkflowTests {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $testScript = Join-Path $RepositoryRoot 'scripts\agents\test-agent-repo.ps1'
+
+    if (-not (Test-Path -LiteralPath $testScript -PathType Leaf)) {
+        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail "Missing test script: $testScript"
+    }
+
+    $runner = Resolve-CheckPowerShellRunner
+
+    if ([string]::IsNullOrWhiteSpace($runner)) {
+        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail 'PowerShell runner is not available.'
+    }
+
+    $timeoutSeconds = 120
+
+    try {
+        $commandResult = Invoke-DotfilesExternalCommand `
+            -FilePath $runner `
+            -ArgumentList @(
+                '-NoLogo',
+                '-NoProfile',
+                '-NonInteractive',
+                '-File', $testScript
+            ) `
+            -OutputMode Capture `
+            -TailLineLimit 80 `
+            -TimeoutSeconds $timeoutSeconds
+    }
+    catch {
+        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail $_.Exception.Message
+    }
+
+    if ($commandResult.TimedOut -or $commandResult.ExitCode -ne 0) {
+        $detail = Format-DotfilesExternalCommandFailureDetail `
+            -CommandName 'Agent repo workflow tests' `
+            -ExitCode $commandResult.ExitCode `
+            -TimedOut $commandResult.TimedOut `
+            -TimeoutSeconds $timeoutSeconds `
+            -StdOutTail $commandResult.StdOutTail `
+            -StdErrTail $commandResult.StdErrTail
+
+        return New-CheckResult -Name 'Agent repo workflow tests' -Status 'fail' -Detail $detail
+    }
+
+    $summary = @(
+        $commandResult.StdOutTail |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string] $_) } |
+            Select-Object -Last 1
+    )
+    $detail = if ($summary.Count -gt 0) { [string] $summary[0] } else { "Passed: $testScript" }
+
+    return New-CheckResult -Name 'Agent repo workflow tests' -Status 'pass' -Detail $detail
 }
 
 function Test-CpuTemperatureSensor {
@@ -1020,6 +1099,7 @@ else {
 
 $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
 $results.Add((Test-WezTermGeneratedPathModule -RepositoryRoot $repoRoot))
+$results.Add((Test-AgentRepoWorkflowTests -RepositoryRoot $repoRoot))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
     $weztermResult = Test-ExternalCommand `
