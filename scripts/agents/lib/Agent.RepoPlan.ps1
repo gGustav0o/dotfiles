@@ -1125,6 +1125,10 @@ function New-AgentRepoHandoffAction {
 
         [Parameter()]
         [AllowEmptyString()]
+        [string] $PlanStatus = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
         [string] $DocsUrl = '',
 
         [Parameter()]
@@ -1139,6 +1143,7 @@ function New-AgentRepoHandoffAction {
         Detail = $Detail
         ToolId = $ToolId
         ToolStatus = $ToolStatus
+        PlanStatus = $PlanStatus
         DocsUrl = $DocsUrl
         DownloadUrl = $DownloadUrl
     }
@@ -1249,6 +1254,223 @@ function Get-AgentRepoHostToolsHandoffAction {
     return @($actions.ToArray())
 }
 
+function Get-AgentRepoHandoffToolMetadata {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [string] $Id
+    )
+
+    $tool = @($HostSummary.Results | Where-Object { $_.Id -eq $Id } | Select-Object -First 1)
+
+    if ($tool.Count -gt 0) {
+        return $tool[0]
+    }
+
+    return $null
+}
+
+function Resolve-AgentRepoPlanHandoffCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step,
+
+        [Parameter(Mandatory = $true)]
+        [object] $PlanStep,
+
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $command = if ($PlanStep.Status -eq 'blocked') {
+        [string] $PlanStep.Command
+    }
+    else {
+        [string] $Step.Command
+    }
+
+    if ([string]::IsNullOrWhiteSpace($command)) {
+        $command = [string] $PlanStep.Command
+    }
+
+    if ([string]::IsNullOrWhiteSpace($command)) {
+        return ''
+    }
+
+    return $command.Replace('<repo>', ('"' + $RepositoryRoot + '"'))
+}
+
+function Get-AgentRepoPlanHandoffKind {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step,
+
+        [Parameter(Mandatory = $true)]
+        [object] $PlanStep,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $Command = ''
+    )
+
+    if ($PlanStep.Status -eq 'blocked') {
+        if ([string]::IsNullOrWhiteSpace($Command)) {
+            return 'manual'
+        }
+
+        return 'run'
+    }
+
+    if ($PlanStep.Status -eq 'skipped') {
+        return 'verify'
+    }
+
+    if ($Step.AutoRunLevel -eq 'manual') {
+        return 'manual'
+    }
+
+    return 'run'
+}
+
+function Get-AgentRepoPlanHandoffTitle {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $PlanStep,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ActionName
+    )
+
+    switch ($PlanStep.Status) {
+        'blocked' { return "Resolve $ActionName" }
+        'skipped' { return "Verify $ActionName" }
+        default { return "Run $ActionName" }
+    }
+}
+
+function Get-AgentRepoPlanHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step,
+
+        [Parameter(Mandatory = $true)]
+        [object] $PlanStep,
+
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string] $ActionName,
+
+        [Parameter()]
+        [AllowNull()]
+        [object] $Tool = $null
+    )
+
+    $command = Resolve-AgentRepoPlanHandoffCommand -Step $Step -PlanStep $PlanStep -RepositoryRoot $RepositoryRoot
+    $toolId = ''
+    $toolStatus = ''
+    $docsUrl = ''
+    $downloadUrl = ''
+
+    if ($null -ne $Tool) {
+        $toolId = [string] (Get-DotfilesObjectPropertyValue -Object $Tool -Name 'Id')
+        $toolStatus = [string] (Get-DotfilesObjectPropertyValue -Object $Tool -Name 'Status')
+        $docsUrl = [string] (Get-DotfilesObjectPropertyValue -Object $Tool -Name 'DocsUrl')
+        $downloadUrl = [string] (Get-DotfilesObjectPropertyValue -Object $Tool -Name 'DownloadUrl')
+    }
+
+    return @(
+        New-AgentRepoHandoffAction `
+            -Kind (Get-AgentRepoPlanHandoffKind -Step $Step -PlanStep $PlanStep -Command $command) `
+            -Title (Get-AgentRepoPlanHandoffTitle -PlanStep $PlanStep -ActionName $ActionName) `
+            -Command $command `
+            -Detail $PlanStep.Detail `
+            -ToolId $toolId `
+            -ToolStatus $toolStatus `
+            -PlanStatus $PlanStep.Status `
+            -DocsUrl $docsUrl `
+            -DownloadUrl $downloadUrl
+    )
+}
+
+function Get-AgentRepoSerenaHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    $plan = @(Get-AgentRepoSerenaIndexPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+    $planStep = Get-AgentRepoWorkflowPlanStep -Plan $plan -Id 'serena-project'
+    $tool = Get-AgentRepoHandoffToolMetadata -HostSummary $HostSummary -Id 'serena'
+
+    return Get-AgentRepoPlanHandoffAction `
+        -Step $Step `
+        -PlanStep $planStep `
+        -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+        -ActionName 'Serena indexing' `
+        -Tool $tool
+}
+
+function Get-AgentRepoGraphifyHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    $plan = @(Get-AgentRepoGraphifyUpdatePlan -RepositoryDoctor $RepositoryDoctor)
+    $planStep = Get-AgentRepoWorkflowPlanStep -Plan $plan -Id 'graphify-graph'
+    $tool = Get-AgentRepoHandoffToolMetadata -HostSummary $HostSummary -Id 'graphify'
+
+    return Get-AgentRepoPlanHandoffAction `
+        -Step $Step `
+        -PlanStep $planStep `
+        -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+        -ActionName 'Graphify graph' `
+        -Tool $tool
+}
+
+function Get-AgentRepoAgentsMdHandoffAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    $plan = @(Get-AgentRepoEnsureAgentsMdPlan -RepositoryDoctor $RepositoryDoctor)
+    $planStep = Get-AgentRepoWorkflowPlanStep -Plan $plan -Id 'agents-md'
+
+    return Get-AgentRepoPlanHandoffAction `
+        -Step $Step `
+        -PlanStep $planStep `
+        -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+        -ActionName 'AGENTS.md guidance'
+}
+
 function Get-AgentRepoDefaultHandoffAction {
     [CmdletBinding()]
     param(
@@ -1268,7 +1490,8 @@ function Get-AgentRepoDefaultHandoffAction {
             -Kind $kind `
             -Title $title `
             -Command $Step.Command `
-            -Detail $Step.Detail
+            -Detail $Step.Detail `
+            -PlanStatus $Step.PlanStatus
     )
 }
 
@@ -1319,11 +1542,22 @@ function Get-AgentRepoWorkflowHandoff {
             default { "Workflow step '$($currentStep.Id)' can be run from the terminal." }
         }
 
-        $actions = if ($currentStep.Id -eq 'host-tools') {
-            Get-AgentRepoHostToolsHandoffAction -Step $currentStep -HostSummary $HostSummary
-        }
-        else {
-            Get-AgentRepoDefaultHandoffAction -Step $currentStep
+        $actions = switch ($currentStep.Id) {
+            'host-tools' {
+                Get-AgentRepoHostToolsHandoffAction -Step $currentStep -HostSummary $HostSummary
+            }
+            'serena-project' {
+                Get-AgentRepoSerenaHandoffAction -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary -Step $currentStep
+            }
+            'graphify-graph' {
+                Get-AgentRepoGraphifyHandoffAction -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary -Step $currentStep
+            }
+            'agents-md' {
+                Get-AgentRepoAgentsMdHandoffAction -RepositoryDoctor $RepositoryDoctor -Step $currentStep
+            }
+            default {
+                Get-AgentRepoDefaultHandoffAction -Step $currentStep
+            }
         }
     }
 

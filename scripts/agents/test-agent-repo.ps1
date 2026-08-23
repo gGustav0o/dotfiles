@@ -25,6 +25,20 @@ $testHarness = Join-Path $PSScriptRoot 'test\Agent.RepoTestHarness.ps1'
 . $testHarness
 Enable-AgentRepoTestHostFixture
 
+function New-AgentRepoTestHandoffStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $Step
+    )
+
+    return [pscustomobject]@{
+        Complete = $false
+        CurrentStep = $Step
+        Detail = "Current test step '$($Step.Id)' requires handoff."
+    }
+}
+
 Invoke-AgentRepoTest -Name 'workflow status exposes the current actionable step' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 
@@ -143,6 +157,103 @@ Invoke-AgentRepoTest -Name 'handoff exposes blocked CMake step without duplicati
         Assert-AgentRepoTestEqual -Actual $handoff.CurrentStep.Id -Expected 'cmake-presets' -Message 'Blocked step should be presets.'
         Assert-AgentRepoTestTrue -Condition $handoff.Detail.Contains('CMakeLists.txt is missing') -Message 'Handoff should reuse workflow detail.'
         Assert-AgentRepoTestTrue -Condition (($actions | Where-Object { $_.Kind -eq 'verify' }).Count -eq 1) -Message 'Blocked handoff should include verification action.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'handoff explains Serena compile commands prerequisite' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $step = New-AgentRepoWorkflowStep `
+            -Order 8 `
+            -Id 'serena-project' `
+            -Name 'Index Serena project' `
+            -Status 'next' `
+            -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $fixtureRoot -Command 'serena-index') `
+            -Detail 'Serena indexing is ready for handoff.' `
+            -PlanStatus 'blocked' `
+            -AutoRunLevel 'manual'
+        $handoff = Get-AgentRepoWorkflowHandoff `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -WorkflowStatus (New-AgentRepoTestHandoffStatus -Step $step)
+        $actions = @($handoff.Actions)
+        $serenaAction = @($actions | Where-Object { $_.PlanStatus -eq 'blocked' -and $_.Command.Contains('publish-compile-commands') })
+
+        Assert-AgentRepoTestEqual -Actual $serenaAction.Count -Expected 1 -Message 'Serena handoff should point at the compile commands prerequisite.'
+        Assert-AgentRepoTestTrue -Condition $serenaAction[0].Command.Contains($fixtureRoot) -Message 'Serena prerequisite command should target the concrete repository.'
+        Assert-AgentRepoTestTrue -Condition $serenaAction[0].Detail.Contains('compile_commands.json') -Message 'Serena handoff should reuse plan detail.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'handoff explains Graphify update command through workflow wrapper' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+    $previousPath = $env:PATH
+
+    try {
+        $toolDirectory = Join-Path $fixtureRoot 'tools'
+        [void] (New-Item -ItemType Directory -Path $toolDirectory)
+        Set-Content -LiteralPath (Join-Path $toolDirectory 'graphify.cmd') -Encoding ascii -Value @('@echo off', 'exit /b 0')
+        $env:PATH = "$toolDirectory$([System.IO.Path]::PathSeparator)$previousPath"
+
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $step = New-AgentRepoWorkflowStep `
+            -Order 9 `
+            -Id 'graphify-graph' `
+            -Name 'Update Graphify graph' `
+            -Status 'next' `
+            -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $fixtureRoot -Command 'graphify-update') `
+            -Detail 'Graphify graph is ready for handoff.' `
+            -PlanStatus 'would-create' `
+            -AutoRunLevel 'manual'
+        $handoff = Get-AgentRepoWorkflowHandoff `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -WorkflowStatus (New-AgentRepoTestHandoffStatus -Step $step)
+        $actions = @($handoff.Actions)
+        $graphifyAction = @($actions | Where-Object { $_.PlanStatus -eq 'would-create' -and $_.Command.Contains('graphify-update') })
+
+        Assert-AgentRepoTestEqual -Actual $graphifyAction.Count -Expected 1 -Message 'Graphify handoff should use the agent-repo workflow command.'
+        Assert-AgentRepoTestEqual -Actual $graphifyAction[0].Kind -Expected 'manual' -Message 'Graphify should stay a manual handoff action.'
+        Assert-AgentRepoTestTrue -Condition $graphifyAction[0].Detail.Contains('Graphify graph') -Message 'Graphify handoff should reuse plan detail.'
+    }
+    finally {
+        $env:PATH = $previousPath
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'handoff explains AGENTS.md guidance creation' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $fixtureRoot
+        $step = New-AgentRepoWorkflowStep `
+            -Order 10 `
+            -Id 'agents-md' `
+            -Name 'Ensure AGENTS.md guidance' `
+            -Status 'next' `
+            -Command (New-AgentRepoWorkflowCommand -RepositoryRoot $fixtureRoot -Command 'ensure-agents-md') `
+            -Detail 'AGENTS.md guidance is ready for handoff.' `
+            -PlanStatus 'would-create' `
+            -AutoRunLevel 'manual'
+        $handoff = Get-AgentRepoWorkflowHandoff `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -WorkflowStatus (New-AgentRepoTestHandoffStatus -Step $step)
+        $actions = @($handoff.Actions)
+        $guidanceAction = @($actions | Where-Object { $_.PlanStatus -eq 'would-create' -and $_.Command.Contains('ensure-agents-md') })
+
+        Assert-AgentRepoTestEqual -Actual $guidanceAction.Count -Expected 1 -Message 'AGENTS.md handoff should use the workflow command.'
+        Assert-AgentRepoTestEqual -Actual $guidanceAction[0].Kind -Expected 'manual' -Message 'AGENTS.md should stay a manual handoff action.'
+        Assert-AgentRepoTestTrue -Condition $guidanceAction[0].Detail.Contains('Would create AGENTS.md') -Message 'AGENTS.md handoff should reuse plan detail.'
     }
     finally {
         Remove-AgentRepoTestFixture -Path $fixtureRoot
