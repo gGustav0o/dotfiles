@@ -115,6 +115,13 @@ function Get-AgentRepoInitCppPlan {
         -Detail 'Would build the code-intel preset after configure succeeds.' `
         -Command 'cmake --build --preset code-intel'))
 
+    $steps.Add((New-AgentRepoPlanStep `
+        -Id 'cmake-test' `
+        -Status 'would-run' `
+        -Target (Join-Path $repositoryRoot 'build\code-intel') `
+        -Detail 'Would run the code-intel CTest preset after build succeeds.' `
+        -Command 'ctest --preset code-intel'))
+
     $serenaProject = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'serena-project'
     $serenaStatus = if ($serenaProject.Count -gt 0 -and $serenaProject[0].Status -eq 'found') { 'would-run' } else { 'would-create' }
     $serenaCommand = if ($serenaStatus -eq 'would-create') { 'serena project create --index' } else { 'serena project index' }
@@ -527,6 +534,137 @@ function Invoke-AgentRepoBuildPlan {
 
     return @(
         Invoke-AgentCMakeBuildCodeIntel `
+            -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+            -WhatIf:$WhatIfPreference
+    )
+}
+
+function Get-AgentRepoTestPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-test' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail 'CMakeLists.txt is missing; CTest is not applicable.'
+        )
+    }
+
+    $testPresetReady = Test-AgentCodeIntelTestPresetReady `
+        -RepositoryRoot $repositoryRoot `
+        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest
+
+    if (-not $testPresetReady.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-test' `
+                -Status 'blocked' `
+                -Target $testPresetReady.Target `
+                -Detail $testPresetReady.Detail `
+                -Command 'agent-repo ensure-presets -Path <repo>'
+        )
+    }
+
+    $generatedDatabase = Test-AgentGeneratedCompileCommands -RepositoryRoot $repositoryRoot
+
+    if (-not $generatedDatabase.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-test' `
+                -Status 'blocked' `
+                -Target $generatedDatabase.Path `
+                -Detail "The code-intel build tree is not configured: $($generatedDatabase.Detail)" `
+                -Command 'agent-repo configure -Path <repo>'
+        )
+    }
+
+    $ctestReady = Test-AgentCTestCommandReady
+
+    if (-not $ctestReady.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-test' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail $ctestReady.Detail `
+                -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'
+        )
+    }
+
+    $hostBlockers = @(
+        Get-AgentRepoHostToolBlocker `
+            -HostResults $HostSummary.Results `
+            -RequiredId @('msvc-devshell')
+    )
+
+    if ($hostBlockers.Count -gt 0) {
+        $blockingDetail = @(
+            $hostBlockers |
+                ForEach-Object { '{0}={1}' -f $_.Id, $_.Status }
+        ) -join ', '
+
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-test' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail "Blocking test tool checks: $blockingDetail." `
+                -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'
+        )
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'cmake-test' `
+            -Status 'would-run' `
+            -Target (Join-Path $repositoryRoot 'build\code-intel') `
+            -Detail 'Would run CTest with the code-intel preset. This does not build targets first.' `
+            -Command 'ctest --preset code-intel'
+    )
+}
+
+function Invoke-AgentRepoTestPlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'cmake-test'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    if ($step[0].Status -ne 'would-run') {
+        return @(
+            [pscustomobject]@{
+                Id = 'cmake-test'
+                Status = 'blocked'
+                Target = $step[0].Target
+                Detail = $step[0].Detail
+                Command = $step[0].Command
+                ExitCode = $null
+            }
+        )
+    }
+
+    return @(
+        Invoke-AgentCMakeTestCodeIntel `
             -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
             -WhatIf:$WhatIfPreference
     )

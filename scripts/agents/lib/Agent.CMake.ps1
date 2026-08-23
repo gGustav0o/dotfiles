@@ -470,6 +470,85 @@ function Test-AgentCodeIntelBuildPresetReady {
     }
 }
 
+function Test-AgentCodeIntelTestPresetReady {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot,
+
+        [Parameter()]
+        [bool] $RequiresVcpkg = $false
+    )
+
+    $configureReady = Test-AgentCodeIntelConfigurePresetReady `
+        -RepositoryRoot $RepositoryRoot `
+        -RequiresVcpkg:$RequiresVcpkg
+
+    if (-not $configureReady.Ready) {
+        return $configureReady
+    }
+
+    $presetsPath = Join-Path $RepositoryRoot 'CMakePresets.json'
+
+    try {
+        $presetFile = Get-Content -LiteralPath $presetsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "CMakePresets.json is not valid JSON: $($_.Exception.Message)"
+        }
+    }
+
+    $testPreset = Get-AgentCMakeNamedPreset -PresetFile $presetFile -CollectionName 'testPresets' -Name 'code-intel'
+
+    if ($null -eq $testPreset) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = 'The code-intel test preset is missing. Run agent-repo ensure-presets first.'
+        }
+    }
+
+    $configurePresetName = Get-AgentCMakePresetPropertyValue -Object $testPreset -Name 'configurePreset'
+
+    if ($configurePresetName -ne 'code-intel') {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "The code-intel test preset points to configurePreset '$configurePresetName', expected 'code-intel'."
+        }
+    }
+
+    return [pscustomobject]@{
+        Ready = $true
+        Target = $presetsPath
+        Detail = 'The code-intel test preset is ready.'
+    }
+}
+
+function Test-AgentCTestCommandReady {
+    [CmdletBinding()]
+    param()
+
+    $ctest = Get-Command ctest -ErrorAction SilentlyContinue
+
+    if ($null -eq $ctest) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = ''
+            Detail = 'ctest is not available on PATH. Ensure the CMake bin directory is on PATH.'
+        }
+    }
+
+    return [pscustomobject]@{
+        Ready = $true
+        Target = $ctest.Source
+        Detail = 'ctest is available on PATH.'
+    }
+}
+
 function Test-AgentGeneratedCompileCommands {
     [CmdletBinding()]
     param(
@@ -952,6 +1031,62 @@ function Invoke-AgentCMakeBuildCodeIntel {
         Status = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'applied' } else { 'failed' }
         Target = $buildDirectory
         Detail = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'CMake build completed.' } elseif ($result.TimedOut) { 'cmake build timed out.' } else { "cmake build failed with exit code $($result.ExitCode)." }
+        Command = $commandLine
+        ExitCode = $result.ExitCode
+    }
+}
+
+function Invoke-AgentCMakeTestCodeIntel {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $buildDirectory = Join-Path $RepositoryRoot 'build\code-intel'
+    $commandLine = 'ctest --preset code-intel'
+    $ctest = Get-Command ctest -ErrorAction SilentlyContinue
+
+    if ($null -eq $ctest) {
+        return [pscustomobject]@{
+            Id = 'cmake-test'
+            Status = 'failed'
+            Target = $buildDirectory
+            Detail = 'ctest is not available on PATH.'
+            Command = $commandLine
+            ExitCode = $null
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+        return [pscustomobject]@{
+            Id = 'cmake-test'
+            Status = 'would-apply'
+            Target = $buildDirectory
+            Detail = 'Would run CTest with the code-intel preset.'
+            Command = $commandLine
+            ExitCode = $null
+        }
+    }
+
+    Push-Location $RepositoryRoot
+
+    try {
+        $result = Invoke-DotfilesExternalCommand `
+            -FilePath $ctest.Source `
+            -ArgumentList @('--preset', 'code-intel') `
+            -OutputMode Inherit `
+            -TimeoutSeconds 1800
+    }
+    finally {
+        Pop-Location
+    }
+
+    return [pscustomobject]@{
+        Id = 'cmake-test'
+        Status = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'applied' } else { 'failed' }
+        Target = $buildDirectory
+        Detail = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'CTest completed.' } elseif ($result.TimedOut) { 'ctest timed out.' } else { "ctest failed with exit code $($result.ExitCode)." }
         Command = $commandLine
         ExitCode = $result.ExitCode
     }
