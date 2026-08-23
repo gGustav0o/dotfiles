@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'status', 'next', 'workflow', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
+    [ValidateSet('doctor', 'status', 'next', 'workflow', 'run-next', 'run-workflow', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index', 'graphify-update', 'ensure-agents-md')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -22,6 +22,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$agentRepoWhatIf = [bool] $WhatIfPreference
+$WhatIfPreference = $false
 
 $toolsLibrary = Join-Path $PSScriptRoot 'lib\Agent.Tools.ps1'
 $repositoryLibrary = Join-Path $PSScriptRoot 'lib\Agent.Repository.ps1'
@@ -85,6 +87,26 @@ function Write-AgentRepoNextStep {
     if ($null -ne $nextStep -and -not [string]::IsNullOrWhiteSpace($nextStep.Command)) {
         Write-Host "Command: $($nextStep.Command)"
     }
+}
+
+function Write-AgentRepoWorkflowRunResultTable {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $Results
+    )
+
+    Write-DotfilesResultTable `
+        -Results $Results `
+        -Columns StepId, Status, Command, Detail `
+        -StatusForegroundColors @{
+            applied = [System.ConsoleColor]::Green
+            'would-apply' = [System.ConsoleColor]::DarkYellow
+            skipped = [System.ConsoleColor]::DarkGray
+            failed = [System.ConsoleColor]::Red
+            blocked = [System.ConsoleColor]::Red
+        } `
+        -ErrorStatuses @('failed', 'blocked')
 }
 
 switch ($Command) {
@@ -210,12 +232,43 @@ switch ($Command) {
         exit 0
     }
 
+    'run-next' {
+        $run = Invoke-AgentRepoWorkflowNext `
+            -Path $Path `
+            -IncludeExplicit:$IncludeExplicit `
+            -WhatIf:$agentRepoWhatIf
+        $result = $run.Result
+
+        if ($Json) {
+            $run | ConvertTo-Json -Depth 8
+        }
+        else {
+            Write-Host ''
+            Write-Host "Run next workflow step: $($run.RepositoryRoot)"
+            Write-Host "Include explicit: $($run.IncludeExplicit)"
+
+            if ($null -ne $run.CurrentStep) {
+                Write-Host "Current step: $($run.CurrentStep.Id) [$($run.CurrentStep.Status)]"
+                Write-Host "Policy: $($run.CurrentStep.AutoRunLevel)"
+            }
+
+            Write-Host ''
+            Write-AgentRepoWorkflowRunResultTable -Results @($result)
+        }
+
+        if ($result.Status -in @('failed', 'blocked')) {
+            exit 1
+        }
+
+        exit 0
+    }
+
     'run-workflow' {
         $run = Invoke-AgentRepoWorkflow `
             -Path $Path `
             -Until $Until `
             -IncludeExplicit:$IncludeExplicit `
-            -WhatIf:$WhatIfPreference
+            -WhatIf:$agentRepoWhatIf
         $results = @($run.Results)
         $failed = @($results | Where-Object { $_.Status -in @('failed', 'blocked') })
 
@@ -229,17 +282,7 @@ switch ($Command) {
             Write-Host "Include explicit: $($run.IncludeExplicit)"
 
             if ($results.Count -gt 0) {
-                Write-DotfilesResultTable `
-                    -Results $results `
-                    -Columns StepId, Status, Command, Detail `
-                    -StatusForegroundColors @{
-                        applied = [System.ConsoleColor]::Green
-                        'would-apply' = [System.ConsoleColor]::DarkYellow
-                        skipped = [System.ConsoleColor]::DarkGray
-                        failed = [System.ConsoleColor]::Red
-                        blocked = [System.ConsoleColor]::Red
-                    } `
-                    -ErrorStatuses @('failed', 'blocked')
+                Write-AgentRepoWorkflowRunResultTable -Results $results
             }
             else {
                 Write-Host 'No workflow steps were applied.'
@@ -310,7 +353,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoEnsurePresetsPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -372,7 +415,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoConfigurePlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -430,7 +473,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoPublishCompileCommandsPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -492,7 +535,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoBuildPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -552,7 +595,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoTestPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -612,7 +655,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoSerenaIndexPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -671,7 +714,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoGraphifyUpdatePlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {
@@ -730,7 +773,7 @@ switch ($Command) {
             $applyResults = @(Invoke-AgentRepoEnsureAgentsMdPlan `
                 -RepositoryDoctor $snapshot.RepositoryDoctor `
                 -Plan $plan `
-                -WhatIf:$WhatIfPreference)
+                -WhatIf:$agentRepoWhatIf)
         }
 
         if ($Json) {

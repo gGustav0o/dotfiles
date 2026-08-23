@@ -1213,6 +1213,88 @@ function Invoke-AgentRepoWorkflowStep {
         -ApplyResults $applyResults
 }
 
+function Get-AgentRepoWorkflowRunSnapshot {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string] $Path = '.'
+    )
+
+    $previousWhatIfPreference = $WhatIfPreference
+    $WhatIfPreference = $false
+
+    try {
+        return Get-AgentRepoDoctorSnapshot -Path $Path
+    }
+    finally {
+        $WhatIfPreference = $previousWhatIfPreference
+    }
+}
+
+function Invoke-AgentRepoWorkflowNext {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter()]
+        [string] $Path = '.',
+
+        [Parameter()]
+        [switch] $IncludeExplicit
+    )
+
+    $runWhatIfPreference = [bool] $WhatIfPreference
+    $snapshot = Get-AgentRepoWorkflowRunSnapshot -Path $Path
+    $status = $snapshot.WorkflowStatus
+    $currentStep = $status.CurrentStep
+    $result = if ($status.Complete) {
+        New-AgentRepoWorkflowRunResult `
+            -StepId 'workflow' `
+            -StepName 'Workflow' `
+            -Status 'skipped' `
+            -Detail 'Workflow has no required actionable step.'
+    }
+    elseif ($null -eq $currentStep) {
+        New-AgentRepoWorkflowRunResult `
+            -StepId 'workflow' `
+            -StepName 'Workflow' `
+            -Status 'skipped' `
+            -Detail 'Workflow has no current step.'
+    }
+    elseif ($currentStep.Status -eq 'blocked') {
+        New-AgentRepoWorkflowRunResult `
+            -StepId $currentStep.Id `
+            -StepName $currentStep.Name `
+            -Status 'blocked' `
+            -Command $currentStep.Command `
+            -Detail "Workflow step '$($currentStep.Id)' is blocked: $($currentStep.Detail)"
+    }
+    elseif ($currentStep.Status -eq 'optional') {
+        New-AgentRepoWorkflowRunResult `
+            -StepId $currentStep.Id `
+            -StepName $currentStep.Name `
+            -Status 'skipped' `
+            -Command $currentStep.Command `
+            -Detail "Workflow step '$($currentStep.Id)' is optional and is not run automatically."
+    }
+    else {
+        Invoke-AgentRepoWorkflowStep `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary `
+            -Step $currentStep `
+            -IncludeExplicit:$IncludeExplicit `
+            -WhatIf:$runWhatIfPreference
+    }
+
+    return [pscustomobject]@{
+        RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+        TargetPath = $snapshot.RepositoryDoctor.TargetPath
+        IncludeExplicit = [bool] $IncludeExplicit
+        Complete = [bool] $status.Complete
+        CurrentStep = $currentStep
+        Result = $result
+        WorkflowStatus = $status
+    }
+}
+
 function Invoke-AgentRepoWorkflow {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -1232,6 +1314,7 @@ function Invoke-AgentRepoWorkflow {
     )
 
     $targetStepId = Resolve-AgentRepoWorkflowUntilStepId -Until $Until
+    $runWhatIfPreference = [bool] $WhatIfPreference
     $runResults = New-Object System.Collections.Generic.List[object]
     $complete = $false
     $reachedUntil = $false
@@ -1240,7 +1323,7 @@ function Invoke-AgentRepoWorkflow {
     $latestWorkflow = $null
 
     for ($iteration = 1; $iteration -le $IterationLimit; $iteration++) {
-        $latestSnapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $latestSnapshot = Get-AgentRepoWorkflowRunSnapshot -Path $Path
         $latestWorkflow = Get-AgentRepoWorkflow `
             -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
             -HostSummary $latestSnapshot.HostSummary
@@ -1296,7 +1379,7 @@ function Invoke-AgentRepoWorkflow {
             -HostSummary $latestSnapshot.HostSummary `
             -Step $step `
             -IncludeExplicit:$IncludeExplicit `
-            -WhatIf:$WhatIfPreference
+            -WhatIf:$runWhatIfPreference
 
         $runResults.Add($result)
 
@@ -1305,7 +1388,7 @@ function Invoke-AgentRepoWorkflow {
             break
         }
 
-        if ($WhatIfPreference) {
+        if ($runWhatIfPreference) {
             $stopDetail = 'WhatIf stops after the next planned step because repository state is unchanged.'
             break
         }
@@ -1316,7 +1399,7 @@ function Invoke-AgentRepoWorkflow {
     }
 
     if ($null -eq $latestSnapshot -or $null -eq $latestWorkflow) {
-        $latestSnapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $latestSnapshot = Get-AgentRepoWorkflowRunSnapshot -Path $Path
         $latestWorkflow = Get-AgentRepoWorkflow `
             -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
             -HostSummary $latestSnapshot.HostSummary

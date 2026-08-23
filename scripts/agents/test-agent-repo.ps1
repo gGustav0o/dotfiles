@@ -319,6 +319,55 @@ Invoke-AgentRepoTest -Name 'workflow step specs expose stable automation policy'
     Assert-AgentRepoTestTrue -Condition (-not (Test-AgentRepoWorkflowRunStepAllowed -Id 'graphify-graph' -IncludeExplicit)) -Message 'manual step should stay blocked by run-workflow.'
 }
 
+Invoke-AgentRepoTest -Name 'run-next WhatIf plans only the current safe step' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $run = Invoke-AgentRepoWorkflowNext -Path $fixtureRoot -WhatIf
+
+        Assert-AgentRepoTestEqual -Actual $run.CurrentStep.Id -Expected 'cmake-presets' -Message 'Current step should be presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.StepId -Expected 'cmake-presets' -Message 'Run result should target presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.Status -Expected 'would-apply' -Message 'WhatIf should not write presets.'
+        Assert-AgentRepoTestTrue -Condition (-not (Test-Path -LiteralPath (Join-Path $fixtureRoot 'CMakePresets.json'))) -Message 'WhatIf should leave fixture unchanged.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'run-next applies the current safe step' -Body {
+    $fixtureRoot = New-AgentRepoTestFixture
+
+    try {
+        $run = Invoke-AgentRepoWorkflowNext -Path $fixtureRoot
+
+        Assert-AgentRepoTestEqual -Actual $run.CurrentStep.Id -Expected 'cmake-presets' -Message 'Current step should be presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.StepId -Expected 'cmake-presets' -Message 'Run result should target presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.Status -Expected 'applied' -Message 'Presets should be applied.'
+        Assert-AgentRepoTestTrue -Condition (Test-Path -LiteralPath (Join-Path $fixtureRoot 'CMakePresets.json')) -Message 'CMakePresets.json should be created.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
+Invoke-AgentRepoTest -Name 'run-next reports blocked current step without applying' -Body {
+    $fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) "agent-repo-test-$([System.Guid]::NewGuid().ToString('N'))"
+    [void] (New-Item -ItemType Directory -Path $fixtureRoot)
+
+    try {
+        $run = Invoke-AgentRepoWorkflowNext -Path $fixtureRoot -WhatIf
+
+        Assert-AgentRepoTestEqual -Actual $run.CurrentStep.Id -Expected 'cmake-presets' -Message 'Current step should be presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.StepId -Expected 'cmake-presets' -Message 'Blocked result should target presets.'
+        Assert-AgentRepoTestEqual -Actual $run.Result.Status -Expected 'blocked' -Message 'Missing CMakeLists should block run-next.'
+        Assert-AgentRepoTestTrue -Condition $run.Result.Detail.Contains('CMakeLists.txt is missing') -Message 'Blocked result should explain the missing CMakeLists.'
+    }
+    finally {
+        Remove-AgentRepoTestFixture -Path $fixtureRoot
+    }
+}
+
 Invoke-AgentRepoTest -Name 'run-workflow WhatIf plans only the next safe presets step' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 
