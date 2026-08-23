@@ -185,6 +185,26 @@ function Get-AgentCommandToolSpec {
             ManualReason = 'Codex installation/authentication is user-owned and may depend on ChatGPT sign-in, npm, or direct installer preference.'
         }
         [pscustomobject]@{
+            Id = 'serena'
+            Name = 'Serena CLI'
+            Command = 'serena'
+            Arguments = @('--version')
+            Required = $true
+            InstallKind = 'manual'
+            InstallHint = 'Install Serena manually from cloned source, or configure an explicit uvx/uv run command for Serena usage.'
+            AutoInstallable = $false
+            PackageManager = ''
+            InstallCommand = @()
+            SuggestedCommands = @(
+                'git clone https://github.com/oraios/serena D:\Development\tools\serena',
+                'uv run --directory D:\Development\tools\serena serena --help',
+                'uvx -p 3.13 --from git+https://github.com/oraios/serena serena --help'
+            )
+            DocsUrl = 'https://oraios.github.io/serena/02-usage/020_running.html'
+            DownloadUrl = 'https://github.com/oraios/serena'
+            ManualReason = 'Serena can be run through an installed CLI, a cloned uv workspace, uvx, or Docker; choose the run model explicitly before project indexing.'
+        }
+        [pscustomobject]@{
             Id = 'vcpkg'
             Name = 'vcpkg'
             Command = 'vcpkg'
