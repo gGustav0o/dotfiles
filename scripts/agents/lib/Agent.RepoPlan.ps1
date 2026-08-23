@@ -108,6 +108,13 @@ function Get-AgentRepoInitCppPlan {
         -Detail 'Would copy build/code-intel/compile_commands.json to repository root after configure.' `
         -Command 'Copy-Item build\code-intel\compile_commands.json compile_commands.json -Force'))
 
+    $steps.Add((New-AgentRepoPlanStep `
+        -Id 'cmake-build' `
+        -Status 'would-run' `
+        -Target (Join-Path $repositoryRoot 'build\code-intel') `
+        -Detail 'Would build the code-intel preset after configure succeeds.' `
+        -Command 'cmake --build --preset code-intel'))
+
     $serenaProject = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'serena-project'
     $serenaStatus = if ($serenaProject.Count -gt 0 -and $serenaProject[0].Status -eq 'found') { 'would-run' } else { 'would-create' }
     $serenaCommand = if ($serenaStatus -eq 'would-create') { 'serena project create --index' } else { 'serena project index' }
@@ -246,24 +253,18 @@ function Invoke-AgentRepoEnsurePresetsPlan {
     return @($results.ToArray())
 }
 
-function Get-AgentRepoConfigureHostBlocker {
+function Get-AgentRepoHostToolBlocker {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
         [object[]] $HostResults,
 
-        [Parameter()]
-        [bool] $RequiresVcpkg = $false
+        [Parameter(Mandatory = $true)]
+        [string[]] $RequiredId
     )
 
-    $requiredIds = @('cmake', 'ninja', 'msvc-devshell')
-
-    if ($RequiresVcpkg) {
-        $requiredIds += 'vcpkg'
-    }
-
     return @(
-        foreach ($id in $requiredIds) {
+        foreach ($id in $RequiredId) {
             $result = @($HostResults | Where-Object { $_.Id -eq $id } | Select-Object -First 1)
 
             if ($result.Count -eq 0) {
@@ -283,6 +284,29 @@ function Get-AgentRepoConfigureHostBlocker {
                 }
             }
         }
+    )
+}
+
+function Get-AgentRepoConfigureHostBlocker {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]] $HostResults,
+
+        [Parameter()]
+        [bool] $RequiresVcpkg = $false
+    )
+
+    $requiredIds = @('cmake', 'ninja', 'msvc-devshell')
+
+    if ($RequiresVcpkg) {
+        $requiredIds += 'vcpkg'
+    }
+
+    return @(
+        Get-AgentRepoHostToolBlocker `
+            -HostResults $HostResults `
+            -RequiredId $requiredIds
     )
 }
 
@@ -385,6 +409,124 @@ function Invoke-AgentRepoConfigurePlan {
 
     return @(
         Invoke-AgentCMakeConfigureCodeIntel `
+            -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+            -WhatIf:$WhatIfPreference
+    )
+}
+
+function Get-AgentRepoBuildPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-build' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail 'CMakeLists.txt is missing; CMake build is not applicable.'
+        )
+    }
+
+    $buildPresetReady = Test-AgentCodeIntelBuildPresetReady `
+        -RepositoryRoot $repositoryRoot `
+        -RequiresVcpkg:$RepositoryDoctor.Shape.HasVcpkgManifest
+
+    if (-not $buildPresetReady.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-build' `
+                -Status 'blocked' `
+                -Target $buildPresetReady.Target `
+                -Detail $buildPresetReady.Detail `
+                -Command 'agent-repo ensure-presets -Path <repo>'
+        )
+    }
+
+    $generatedDatabase = Test-AgentGeneratedCompileCommands -RepositoryRoot $repositoryRoot
+
+    if (-not $generatedDatabase.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-build' `
+                -Status 'blocked' `
+                -Target $generatedDatabase.Path `
+                -Detail "The code-intel build tree is not configured: $($generatedDatabase.Detail)" `
+                -Command 'agent-repo configure -Path <repo>'
+        )
+    }
+
+    $hostBlockers = @(
+        Get-AgentRepoHostToolBlocker `
+            -HostResults $HostSummary.Results `
+            -RequiredId @('cmake', 'ninja', 'msvc-devshell')
+    )
+
+    if ($hostBlockers.Count -gt 0) {
+        $blockingDetail = @(
+            $hostBlockers |
+                ForEach-Object { '{0}={1}' -f $_.Id, $_.Status }
+        ) -join ', '
+
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'cmake-build' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail "Blocking build tool checks: $blockingDetail." `
+                -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'
+        )
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'cmake-build' `
+            -Status 'would-run' `
+            -Target (Join-Path $repositoryRoot 'build\code-intel') `
+            -Detail 'Would run CMake build with the code-intel preset.' `
+            -Command 'cmake --build --preset code-intel'
+    )
+}
+
+function Invoke-AgentRepoBuildPlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'cmake-build'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    if ($step[0].Status -ne 'would-run') {
+        return @(
+            [pscustomobject]@{
+                Id = 'cmake-build'
+                Status = 'blocked'
+                Target = $step[0].Target
+                Detail = $step[0].Detail
+                Command = $step[0].Command
+                ExitCode = $null
+            }
+        )
+    }
+
+    return @(
+        Invoke-AgentCMakeBuildCodeIntel `
             -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
             -WhatIf:$WhatIfPreference
     )

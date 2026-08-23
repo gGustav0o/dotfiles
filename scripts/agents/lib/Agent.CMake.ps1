@@ -412,6 +412,64 @@ function Test-AgentCodeIntelConfigurePresetReady {
     }
 }
 
+function Test-AgentCodeIntelBuildPresetReady {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot,
+
+        [Parameter()]
+        [bool] $RequiresVcpkg = $false
+    )
+
+    $configureReady = Test-AgentCodeIntelConfigurePresetReady `
+        -RepositoryRoot $RepositoryRoot `
+        -RequiresVcpkg:$RequiresVcpkg
+
+    if (-not $configureReady.Ready) {
+        return $configureReady
+    }
+
+    $presetsPath = Join-Path $RepositoryRoot 'CMakePresets.json'
+
+    try {
+        $presetFile = Get-Content -LiteralPath $presetsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "CMakePresets.json is not valid JSON: $($_.Exception.Message)"
+        }
+    }
+
+    $buildPreset = Get-AgentCMakeNamedPreset -PresetFile $presetFile -CollectionName 'buildPresets' -Name 'code-intel'
+
+    if ($null -eq $buildPreset) {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = 'The code-intel build preset is missing. Run agent-repo ensure-presets first.'
+        }
+    }
+
+    $configurePresetName = Get-AgentCMakePresetPropertyValue -Object $buildPreset -Name 'configurePreset'
+
+    if ($configurePresetName -ne 'code-intel') {
+        return [pscustomobject]@{
+            Ready = $false
+            Target = $presetsPath
+            Detail = "The code-intel build preset points to configurePreset '$configurePresetName', expected 'code-intel'."
+        }
+    }
+
+    return [pscustomobject]@{
+        Ready = $true
+        Target = $presetsPath
+        Detail = 'The code-intel build preset is ready.'
+    }
+}
+
 function Test-AgentGeneratedCompileCommands {
     [CmdletBinding()]
     param(
@@ -840,5 +898,61 @@ function Invoke-AgentCMakeConfigureCodeIntel {
         Command = $commandLine
         CompileCommandsPath = $database.Path
         CompileCommandsStatus = $databaseStatus
+    }
+}
+
+function Invoke-AgentCMakeBuildCodeIntel {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    $buildDirectory = Join-Path $RepositoryRoot 'build\code-intel'
+    $commandLine = 'cmake --build --preset code-intel'
+    $cmake = Get-Command cmake -ErrorAction SilentlyContinue
+
+    if ($null -eq $cmake) {
+        return [pscustomobject]@{
+            Id = 'cmake-build'
+            Status = 'failed'
+            Target = $buildDirectory
+            Detail = 'cmake is not available on PATH.'
+            Command = $commandLine
+            ExitCode = $null
+        }
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+        return [pscustomobject]@{
+            Id = 'cmake-build'
+            Status = 'would-apply'
+            Target = $buildDirectory
+            Detail = 'Would run CMake build with the code-intel preset.'
+            Command = $commandLine
+            ExitCode = $null
+        }
+    }
+
+    Push-Location $RepositoryRoot
+
+    try {
+        $result = Invoke-DotfilesExternalCommand `
+            -FilePath $cmake.Source `
+            -ArgumentList @('--build', '--preset', 'code-intel') `
+            -OutputMode Inherit `
+            -TimeoutSeconds 1800
+    }
+    finally {
+        Pop-Location
+    }
+
+    return [pscustomobject]@{
+        Id = 'cmake-build'
+        Status = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'applied' } else { 'failed' }
+        Target = $buildDirectory
+        Detail = if (-not $result.TimedOut -and $result.ExitCode -eq 0) { 'CMake build completed.' } elseif ($result.TimedOut) { 'cmake build timed out.' } else { "cmake build failed with exit code $($result.ExitCode)." }
+        Command = $commandLine
+        ExitCode = $result.ExitCode
     }
 }
