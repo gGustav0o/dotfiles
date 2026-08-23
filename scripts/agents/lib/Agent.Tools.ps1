@@ -373,6 +373,8 @@ function Test-AgentCommandTool {
             -CommandName $Spec.Command `
             -ExitCode $result.ExitCode `
             -TimedOut $result.TimedOut `
+            -StartFailed $result.StartFailed `
+            -StartError $result.StartError `
             -TimeoutSeconds 15 `
             -StdOutTail $result.StdOutTail `
             -StdErrTail $result.StdErrTail
@@ -689,6 +691,8 @@ function Install-AgentWingetTool {
             -CommandName 'winget' `
             -ExitCode $result.ExitCode `
             -TimedOut $result.TimedOut `
+            -StartFailed $result.StartFailed `
+            -StartError $result.StartError `
             -TimeoutSeconds 1800 `
             -StdOutTail $result.StdOutTail `
             -StdErrTail $result.StdErrTail

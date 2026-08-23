@@ -145,6 +145,8 @@ if ($null -eq $pwshCommand) {
                 -CommandName 'winget' `
                 -ExitCode $installResult.ExitCode `
                 -TimedOut $installResult.TimedOut `
+                -StartFailed $installResult.StartFailed `
+                -StartError $installResult.StartError `
                 -TimeoutSeconds $powerShellInstallTimeoutSeconds
             throw "winget failed to install PowerShell 7. $detail"
         }
@@ -172,6 +174,8 @@ if (-not $isPowerShellCore) {
             -CommandName 'pwsh' `
             -ExitCode $setupResult.ExitCode `
             -TimedOut $setupResult.TimedOut `
+            -StartFailed $setupResult.StartFailed `
+            -StartError $setupResult.StartError `
             -TimeoutSeconds $setupRerunTimeoutSeconds
         throw "PowerShell 7 setup rerun failed. $detail"
     }

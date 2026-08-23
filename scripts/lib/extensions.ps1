@@ -840,6 +840,13 @@ function New-DotfilesExternalCommandResult {
         [bool] $TimedOut = $false,
 
         [Parameter()]
+        [bool] $StartFailed = $false,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $StartError = '',
+
+        [Parameter()]
         [int] $DurationMs = 0,
 
         [Parameter()]
@@ -858,10 +865,38 @@ function New-DotfilesExternalCommandResult {
     return [pscustomobject]@{
         ExitCode   = $ExitCode
         TimedOut   = $TimedOut
+        StartFailed = $StartFailed
+        StartError = $StartError
         DurationMs = $DurationMs
         StdOutTail = @(Get-DotfilesOutputTail -Text $StdOut -LineLimit $TailLineLimit)
         StdErrTail = @(Get-DotfilesOutputTail -Text $StdErr -LineLimit $TailLineLimit)
     }
+}
+
+function New-DotfilesExternalCommandStartFailureResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Diagnostics.Stopwatch] $Stopwatch,
+
+        [Parameter(Mandatory = $true)]
+        [System.Exception] $Exception,
+
+        [Parameter()]
+        [ValidateRange(1, 200)]
+        [int] $TailLineLimit = 40
+    )
+
+    if ($Stopwatch.IsRunning) {
+        $Stopwatch.Stop()
+    }
+
+    return New-DotfilesExternalCommandResult `
+        -ExitCode $null `
+        -StartFailed $true `
+        -StartError $Exception.Message `
+        -DurationMs ([int] $Stopwatch.ElapsedMilliseconds) `
+        -TailLineLimit $TailLineLimit
 }
 
 function Stop-DotfilesExternalCommandProcess {
@@ -930,7 +965,16 @@ function Invoke-DotfilesExternalCommand {
         $process.StartInfo = $startInfo
 
         try {
-            [void] $process.Start()
+            try {
+                [void] $process.Start()
+            }
+            catch {
+                return New-DotfilesExternalCommandStartFailureResult `
+                    -Stopwatch $stopwatch `
+                    -Exception $_.Exception `
+                    -TailLineLimit $TailLineLimit
+            }
+
             $exited = $process.WaitForExit($timeoutMs)
             $stopwatch.Stop()
 
@@ -970,7 +1014,16 @@ function Invoke-DotfilesExternalCommand {
     $process.StartInfo = $startInfo
 
     try {
-        [void] $process.Start()
+        try {
+            [void] $process.Start()
+        }
+        catch {
+            return New-DotfilesExternalCommandStartFailureResult `
+                -Stopwatch $stopwatch `
+                -Exception $_.Exception `
+                -TailLineLimit $TailLineLimit
+        }
+
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $exited = $process.WaitForExit($timeoutMs)
@@ -1020,6 +1073,13 @@ function Format-DotfilesExternalCommandFailureDetail {
         [bool] $TimedOut = $false,
 
         [Parameter()]
+        [bool] $StartFailed = $false,
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [string] $StartError = '',
+
+        [Parameter()]
         [int] $TimeoutSeconds = 0,
 
         [Parameter()]
@@ -1029,7 +1089,15 @@ function Format-DotfilesExternalCommandFailureDetail {
         [object[]] $StdErrTail = @()
     )
 
-    $detail = if ($TimedOut) {
+    $detail = if ($StartFailed) {
+        if ([string]::IsNullOrWhiteSpace($StartError)) {
+            "$CommandName failed to start."
+        }
+        else {
+            "$CommandName failed to start: $StartError"
+        }
+    }
+    elseif ($TimedOut) {
         if ($TimeoutSeconds -gt 0) {
             "$CommandName timed out after ${TimeoutSeconds}s."
         }
@@ -1147,6 +1215,8 @@ function Invoke-DotfilesWingetInstall {
                 -CommandName 'winget' `
                 -ExitCode $commandResult.ExitCode `
                 -TimedOut $commandResult.TimedOut `
+                -StartFailed $commandResult.StartFailed `
+                -StartError $commandResult.StartError `
                 -TimeoutSeconds $timeoutSeconds `
                 -StdOutTail $commandResult.StdOutTail `
                 -StdErrTail $commandResult.StdErrTail

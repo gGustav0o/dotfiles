@@ -613,6 +613,8 @@ function Test-AgentRepoWorkflowTests {
             -CommandName 'Agent repo workflow tests' `
             -ExitCode $commandResult.ExitCode `
             -TimedOut $commandResult.TimedOut `
+            -StartFailed $commandResult.StartFailed `
+            -StartError $commandResult.StartError `
             -TimeoutSeconds $timeoutSeconds `
             -StdOutTail $commandResult.StdOutTail `
             -StdErrTail $commandResult.StdErrTail
@@ -676,6 +678,8 @@ function Test-ExternalCommand {
             -CommandName $Name `
             -ExitCode $commandResult.ExitCode `
             -TimedOut $commandResult.TimedOut `
+            -StartFailed $commandResult.StartFailed `
+            -StartError $commandResult.StartError `
             -TimeoutSeconds $TimeoutSeconds `
             -StdOutTail $commandResult.StdOutTail `
             -StdErrTail $commandResult.StdErrTail
