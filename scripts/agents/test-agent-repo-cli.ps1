@@ -84,6 +84,40 @@ function ConvertFrom-AgentRepoCliJson {
     return $stdout | ConvertFrom-Json
 }
 
+Invoke-AgentRepoTest -Name 'help JSON exposes the public command contract' -Body {
+    $result = Invoke-AgentRepoCliTestCommand -ArgumentList @('help', '-Json')
+    $json = ConvertFrom-AgentRepoCliJson -Result $result
+    $commands = @($json.Commands)
+    $startSequence = @($json.StartSequence)
+
+    Assert-AgentRepoTestEqual -Actual $result.ExitCode -Expected 0 -Message 'help -Json should exit successfully.'
+    Assert-AgentRepoTestEqual -Actual $json.Tool -Expected 'agent-repo' -Message 'Help contract should identify the tool.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'status' -and $_.Category -eq 'inspect' }).Count -eq 1) -Message 'Help should expose inspect commands.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'run-workflow' -and $_.Category -eq 'safe-apply' }).Count -eq 1) -Message 'Help should expose safe workflow commands.'
+    Assert-AgentRepoTestTrue -Condition (($commands | Where-Object { $_.Name -eq 'serena-index' -and $_.Category -eq 'manual' }).Count -eq 1) -Message 'Help should expose manual integration commands.'
+    Assert-AgentRepoTestTrue -Condition $startSequence[0].Contains('agent-tools.ps1 doctor') -Message 'Help should include the host tool doctor as the first start step.'
+}
+
+Invoke-AgentRepoTest -Name 'help text lists canonical command categories' -Body {
+    $result = Invoke-AgentRepoCliTestCommand -ArgumentList @('help')
+
+    Assert-AgentRepoTestEqual -Actual $result.ExitCode -Expected 0 -Message 'help should exit successfully.'
+    Assert-AgentRepoTestEqual -Actual ([string] $result.StdErr) -Expected '' -Message 'help should not write stderr.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdOut).Contains('Start sequence:') -Message 'Help should include the start sequence.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdOut).Contains('inspect commands:') -Message 'Help should include inspect commands.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdOut).Contains('safe-apply commands:') -Message 'Help should include safe apply commands.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdOut).Contains('manual commands:') -Message 'Help should include manual commands.'
+}
+
+Invoke-AgentRepoTest -Name 'unknown command reports usage through agent-repo' -Body {
+    $result = Invoke-AgentRepoCliTestCommand -ArgumentList @('unknown-command')
+
+    Assert-AgentRepoTestEqual -Actual $result.ExitCode -Expected 2 -Message 'Unknown commands should fail with a usage error.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdErr).Contains('Unknown agent-repo command') -Message 'Unknown commands should write a concise stderr error.'
+    Assert-AgentRepoTestTrue -Condition ([string] $result.StdOut).Contains('agent-repo: repository automation') -Message 'Unknown commands should print usage.'
+    Assert-AgentRepoTestTrue -Condition (-not ([string] $result.StdErr).Contains('ValidateSet')) -Message 'Unknown commands should not be PowerShell parameter validation errors.'
+}
+
 Invoke-AgentRepoTest -Name 'status JSON exposes the current workflow step' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 
