@@ -3,7 +3,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test')]
+    [ValidateSet('doctor', 'init-cpp', 'ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test', 'serena-index')]
     [string] $Command = 'doctor',
 
     [Parameter()]
@@ -19,12 +19,14 @@ $ErrorActionPreference = 'Stop'
 $toolsLibrary = Join-Path $PSScriptRoot 'lib\Agent.Tools.ps1'
 $repositoryLibrary = Join-Path $PSScriptRoot 'lib\Agent.Repository.ps1'
 $cmakeLibrary = Join-Path $PSScriptRoot 'lib\Agent.CMake.ps1'
+$serenaLibrary = Join-Path $PSScriptRoot 'lib\Agent.Serena.ps1'
 $repoPlanLibrary = Join-Path $PSScriptRoot 'lib\Agent.RepoPlan.ps1'
 $progressLibrary = Join-Path (Split-Path -Parent $PSScriptRoot) 'lib\progress.ps1'
 
 . $toolsLibrary
 . $repositoryLibrary
 . $cmakeLibrary
+. $serenaLibrary
 . $repoPlanLibrary
 . $progressLibrary
 
@@ -42,7 +44,7 @@ function Get-AgentRepoIntegrationDoctorResult {
             Path = Join-Path $RepositoryRoot '.serena\project.yml'
             FoundDetail = '.serena/project.yml found.'
             MissingDetail = '.serena/project.yml is missing.'
-            Recommendation = 'agent-repo init-cpp can create/index Serena later.'
+            Recommendation = 'Run agent-repo serena-index after root compile_commands.json is ready.'
         }
         [pscustomobject]@{
             Id = 'serena-memories'
@@ -163,7 +165,7 @@ function Get-AgentRepoNextStep {
     $rootDatabase = @($AllResults | Where-Object { $_.Id -eq 'root-compile-commands' } | Select-Object -First 1)
 
     if ($rootDatabase.Count -gt 0 -and $rootDatabase[0].Status -eq 'found') {
-        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test after build succeeds."
+        return "Next step: run agent-repo build -Path `"$($RepositoryDoctor.RepositoryRoot)`" -WhatIf, then agent-repo test and agent-repo serena-index after build succeeds."
     }
 
     if ($generatedDatabase.Count -gt 0 -and $generatedDatabase[0].Status -eq 'found') {
@@ -565,6 +567,67 @@ switch ($Command) {
                 Write-DotfilesResultTable `
                     -Results $applyResults `
                     -Columns Id, Status, Target, Detail, ExitCode `
+                    -StatusForegroundColors @{
+                        applied = [System.ConsoleColor]::Green
+                        'would-apply' = [System.ConsoleColor]::DarkYellow
+                        failed = [System.ConsoleColor]::Red
+                        blocked = [System.ConsoleColor]::Red
+                    } `
+                    -ErrorStatuses @('failed', 'blocked')
+            }
+        }
+
+        $failed = @($applyResults | Where-Object { $_.Status -in @('failed', 'blocked') })
+
+        if ($blocked.Count -gt 0 -or $failed.Count -gt 0) {
+            exit 1
+        }
+
+        exit 0
+    }
+
+    'serena-index' {
+        $snapshot = Get-AgentRepoDoctorSnapshot -Path $Path
+        $plan = @(Get-AgentRepoSerenaIndexPlan `
+            -RepositoryDoctor $snapshot.RepositoryDoctor `
+            -HostSummary $snapshot.HostSummary)
+        $blocked = @($plan | Where-Object { $_.Status -eq 'blocked' })
+        $applyResults = @()
+
+        if ($blocked.Count -eq 0) {
+            $applyResults = @(Invoke-AgentRepoSerenaIndexPlan `
+                -RepositoryDoctor $snapshot.RepositoryDoctor `
+                -Plan $plan `
+                -WhatIf:$WhatIfPreference)
+        }
+
+        if ($Json) {
+            [pscustomobject]@{
+                RepositoryRoot = $snapshot.RepositoryDoctor.RepositoryRoot
+                TargetPath = $snapshot.RepositoryDoctor.TargetPath
+                Steps = $plan
+                ApplyResults = $applyResults
+            } | ConvertTo-Json -Depth 6
+        }
+        else {
+            Write-Host ''
+            Write-Host "Serena index plan: $($snapshot.RepositoryDoctor.RepositoryRoot)"
+            Write-DotfilesResultTable `
+                -Results $plan `
+                -Columns Id, Status, Target, Detail, Command `
+                -StatusForegroundColors @{
+                    'would-create' = [System.ConsoleColor]::DarkYellow
+                    'would-run' = [System.ConsoleColor]::DarkYellow
+                    blocked = [System.ConsoleColor]::Red
+                } `
+                -ErrorStatuses @('blocked')
+
+            if ($applyResults.Count -gt 0) {
+                Write-Host ''
+                Write-Host 'Serena results'
+                Write-DotfilesResultTable `
+                    -Results $applyResults `
+                    -Columns Id, Status, Target, Detail, ProjectStatus, ExitCode `
                     -StatusForegroundColors @{
                         applied = [System.ConsoleColor]::Green
                         'would-apply' = [System.ConsoleColor]::DarkYellow

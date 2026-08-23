@@ -124,14 +124,13 @@ function Get-AgentRepoInitCppPlan {
 
     $serenaProject = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'serena-project'
     $serenaStatus = if ($serenaProject.Count -gt 0 -and $serenaProject[0].Status -eq 'found') { 'would-run' } else { 'would-create' }
-    $serenaCommand = if ($serenaStatus -eq 'would-create') { 'serena project create --index' } else { 'serena project index' }
 
     $steps.Add((New-AgentRepoPlanStep `
         -Id 'serena-project' `
         -Status $serenaStatus `
         -Target (Join-Path $repositoryRoot '.serena\project.yml') `
-        -Detail 'Would create or update Serena project index after compile_commands.json is available.' `
-        -Command $serenaCommand))
+        -Detail 'Would create or update Serena project index after root compile_commands.json is available.' `
+        -Command "agent-repo serena-index -Path `"$repositoryRoot`""))
 
     $graphifyGraph = Get-AgentRepoDoctorResultById -Result $DoctorResults -Id 'graphify-graph'
     $graphifyStatus = if ($graphifyGraph.Count -gt 0 -and $graphifyGraph[0].Status -eq 'found') { 'would-run' } else { 'would-create' }
@@ -668,6 +667,135 @@ function Invoke-AgentRepoTestPlan {
             -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
             -WhatIf:$WhatIfPreference
     )
+}
+
+function Get-AgentRepoSerenaIndexPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object] $HostSummary
+    )
+
+    $repositoryRoot = $RepositoryDoctor.RepositoryRoot
+    $target = Join-Path $repositoryRoot '.serena\project.yml'
+
+    if (-not $RepositoryDoctor.Shape.HasCMakeLists) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'serena-project' `
+                -Status 'blocked' `
+                -Target $target `
+                -Detail 'CMakeLists.txt is missing; Serena C++ indexing is not applicable.'
+        )
+    }
+
+    $rootDatabase = Test-AgentCompileCommandsFile -Path (Join-Path $repositoryRoot 'compile_commands.json')
+
+    if (-not $rootDatabase.Ready) {
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'serena-project' `
+                -Status 'blocked' `
+                -Target $rootDatabase.Path `
+                -Detail "Repository root compile_commands.json is not ready: $($rootDatabase.Detail)" `
+                -Command 'agent-repo publish-compile-commands -Path <repo>'
+        )
+    }
+
+    $hostBlockers = @(
+        Get-AgentRepoHostToolBlocker `
+            -HostResults $HostSummary.Results `
+            -RequiredId @('serena')
+    )
+
+    if ($hostBlockers.Count -gt 0) {
+        $blockingDetail = @(
+            $hostBlockers |
+                ForEach-Object { '{0}={1}' -f $_.Id, $_.Status }
+        ) -join ', '
+
+        return @(
+            New-AgentRepoPlanStep `
+                -Id 'serena-project' `
+                -Status 'blocked' `
+                -Target $repositoryRoot `
+                -Detail "Blocking Serena tool checks: $blockingDetail." `
+                -Command 'scripts/agents/agent-tools.ps1 doctor -OfferInstall'
+        )
+    }
+
+    $state = Get-AgentSerenaProjectState -RepositoryRoot $repositoryRoot
+    $status = if ($state.ProjectFileExists) { 'would-run' } else { 'would-create' }
+    $command = if ($state.ProjectFileExists) { 'serena project index' } else { 'serena project create --index' }
+    $detail = if ($state.ProjectFileExists) {
+        "Would update the existing Serena project index using root compile_commands.json; entries=$($rootDatabase.Count)."
+    }
+    else {
+        "Would create the Serena project and index it using root compile_commands.json; entries=$($rootDatabase.Count)."
+    }
+
+    return @(
+        New-AgentRepoPlanStep `
+            -Id 'serena-project' `
+            -Status $status `
+            -Target $state.ProjectFile `
+            -Detail $detail `
+            -Command $command
+    )
+}
+
+function Invoke-AgentRepoSerenaIndexPlan {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object] $RepositoryDoctor,
+
+        [Parameter(Mandatory = $true)]
+        [object[]] $Plan
+    )
+
+    $step = Get-AgentRepoPlanStepById -Plan $Plan -Id 'serena-project'
+
+    if ($step.Count -eq 0) {
+        return @()
+    }
+
+    switch ($step[0].Status) {
+        'would-create' {
+            return @(
+                Invoke-AgentSerenaProjectIndex `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -Mode 'create-index' `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        'would-run' {
+            return @(
+                Invoke-AgentSerenaProjectIndex `
+                    -RepositoryRoot $RepositoryDoctor.RepositoryRoot `
+                    -Mode 'index' `
+                    -WhatIf:$WhatIfPreference
+            )
+        }
+
+        default {
+            return @(
+                [pscustomobject]@{
+                    Id = 'serena-project'
+                    Status = 'blocked'
+                    Target = $step[0].Target
+                    Detail = $step[0].Detail
+                    Command = $step[0].Command
+                    ProjectStatus = 'not-checked'
+                    ExitCode = $null
+                }
+            )
+        }
+    }
 }
 
 function Get-AgentRepoPublishCompileCommandsPlan {
