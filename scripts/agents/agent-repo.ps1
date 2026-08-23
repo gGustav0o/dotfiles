@@ -10,8 +10,11 @@ param(
     [string] $Path = '.',
 
     [Parameter()]
-    [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands')]
+    [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test')]
     [string] $Until = 'publish-compile-commands',
+
+    [Parameter()]
+    [switch] $IncludeExplicit,
 
     [Parameter()]
     [switch] $Json
@@ -127,6 +130,7 @@ switch ($Command) {
         $run = Invoke-AgentRepoWorkflow `
             -Path $Path `
             -Until $Until `
+            -IncludeExplicit:$IncludeExplicit `
             -WhatIf:$WhatIfPreference
         $results = @($run.Results)
         $failed = @($results | Where-Object { $_.Status -in @('failed', 'blocked') })
@@ -138,6 +142,7 @@ switch ($Command) {
             Write-Host ''
             Write-Host "Run workflow: $($run.RepositoryRoot)"
             Write-Host "Until: $($run.Until)"
+            Write-Host "Include explicit: $($run.IncludeExplicit)"
 
             if ($results.Count -gt 0) {
                 Write-DotfilesResultTable `

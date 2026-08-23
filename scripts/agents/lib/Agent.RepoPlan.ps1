@@ -481,7 +481,8 @@ function Get-AgentRepoWorkflowStepSpec {
             -Id 'cmake-build' `
             -Name 'Build code-intel preset' `
             -CommandName 'build' `
-            -AutoRunLevel 'explicit'
+            -AutoRunLevel 'explicit' `
+            -UntilAlias 'build'
 
         New-AgentRepoWorkflowStepSpec `
             -Order 7 `
@@ -489,6 +490,7 @@ function Get-AgentRepoWorkflowStepSpec {
             -Name 'Run CTest preset' `
             -CommandName 'test' `
             -AutoRunLevel 'explicit' `
+            -UntilAlias 'test' `
             -OptionalWhenNoTests $true
 
         New-AgentRepoWorkflowStepSpec `
@@ -896,7 +898,7 @@ function Resolve-AgentRepoWorkflowUntilStepId {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands')]
+        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test')]
         [string] $Until
     )
 
@@ -913,12 +915,23 @@ function Test-AgentRepoWorkflowRunStepAllowed {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [string] $Id
+        [string] $Id,
+
+        [Parameter()]
+        [switch] $IncludeExplicit
     )
 
     $spec = @(Get-AgentRepoWorkflowStepSpecById -Id $Id)
 
-    return $spec.Count -gt 0 -and $spec[0].AutoRunLevel -eq 'safe'
+    if ($spec.Count -eq 0) {
+        return $false
+    }
+
+    if ($spec[0].AutoRunLevel -eq 'safe') {
+        return $true
+    }
+
+    return $IncludeExplicit -and $spec[0].AutoRunLevel -eq 'explicit'
 }
 
 function Get-AgentRepoWorkflowRunStatus {
@@ -996,16 +1009,22 @@ function Invoke-AgentRepoWorkflowStep {
         [object] $HostSummary,
 
         [Parameter(Mandatory = $true)]
-        [object] $Step
+        [object] $Step,
+
+        [Parameter()]
+        [switch] $IncludeExplicit
     )
 
-    if (-not (Test-AgentRepoWorkflowRunStepAllowed -Id $Step.Id)) {
+    if (-not (Test-AgentRepoWorkflowRunStepAllowed -Id $Step.Id -IncludeExplicit:$IncludeExplicit)) {
+        $autoRunLevel = Get-DotfilesObjectPropertyValue -Object $Step -Name 'AutoRunLevel'
+        $autoRunLevelDetail = if ([string]::IsNullOrWhiteSpace([string] $autoRunLevel)) { 'unknown' } else { [string] $autoRunLevel }
+
         return New-AgentRepoWorkflowRunResult `
             -StepId $Step.Id `
             -StepName $Step.Name `
             -Status 'blocked' `
             -Command $Step.Command `
-            -Detail "Step '$($Step.Id)' is outside the run-workflow allowlist."
+            -Detail "Step '$($Step.Id)' requires AutoRunLevel '$autoRunLevelDetail' and is outside the current run-workflow policy."
     }
 
     $applyResults = switch ($Step.Id) {
@@ -1022,6 +1041,16 @@ function Invoke-AgentRepoWorkflowStep {
         'publish-compile-commands' {
             $plan = @(Get-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor)
             @(Invoke-AgentRepoPublishCompileCommandsPlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
+        }
+
+        'cmake-build' {
+            $plan = @(Get-AgentRepoBuildPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+            @(Invoke-AgentRepoBuildPlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
+        }
+
+        'cmake-test' {
+            $plan = @(Get-AgentRepoTestPlan -RepositoryDoctor $RepositoryDoctor -HostSummary $HostSummary)
+            @(Invoke-AgentRepoTestPlan -RepositoryDoctor $RepositoryDoctor -Plan $plan -WhatIf:$WhatIfPreference)
         }
     }
 
@@ -1049,8 +1078,11 @@ function Invoke-AgentRepoWorkflow {
         [string] $Path = '.',
 
         [Parameter()]
-        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands')]
+        [ValidateSet('ensure-presets', 'configure', 'publish-compile-commands', 'build', 'test')]
         [string] $Until = 'publish-compile-commands',
+
+        [Parameter()]
+        [switch] $IncludeExplicit,
 
         [Parameter()]
         [ValidateRange(1, 100)]
@@ -1121,6 +1153,7 @@ function Invoke-AgentRepoWorkflow {
             -RepositoryDoctor $latestSnapshot.RepositoryDoctor `
             -HostSummary $latestSnapshot.HostSummary `
             -Step $step `
+            -IncludeExplicit:$IncludeExplicit `
             -WhatIf:$WhatIfPreference
 
         $runResults.Add($result)
@@ -1155,6 +1188,7 @@ function Invoke-AgentRepoWorkflow {
         TargetPath = $latestSnapshot.RepositoryDoctor.TargetPath
         Until = $Until
         TargetStepId = $targetStepId
+        IncludeExplicit = [bool] $IncludeExplicit
         Complete = $complete -and $failed.Count -eq 0
         ReachedUntil = $reachedUntil
         StopDetail = $stopDetail
