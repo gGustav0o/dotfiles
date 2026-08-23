@@ -121,12 +121,9 @@ Invoke-AgentRepoTest -Name 'repo CLI help model exposes a complete command catal
 Invoke-AgentRepoTest -Name 'repo CLI README stays generated from the help model' -Body {
     $usage = Get-AgentRepoUsageModel
     $readmePath = Join-Path $PSScriptRoot 'README.md'
-    $expected = @(ConvertTo-AgentRepoUsageMarkdown -Usage $usage)
-    $actual = @(Get-Content -LiteralPath $readmePath)
-    $expectedText = $expected -join "`n"
-    $actualText = $actual -join "`n"
+    $state = Get-AgentRepoUsageMarkdownFileState -Path $readmePath -Usage $usage
     $documentedCommandNames = @(
-        $actual |
+        @($state.ActualLines) |
             ForEach-Object {
                 if ($_ -match '^\| `([^`]+)` \|') {
                     $Matches[1]
@@ -136,8 +133,8 @@ Invoke-AgentRepoTest -Name 'repo CLI README stays generated from the help model'
     )
     $catalogCommandNames = @($usage.Commands | Select-Object -ExpandProperty Name | Sort-Object -Unique)
 
-    Assert-AgentRepoTestTrue -Condition (Test-Path -LiteralPath $readmePath -PathType Leaf) -Message 'agent-repo README should exist.'
-    Assert-AgentRepoTestEqual -Actual $actualText -Expected $expectedText -Message 'agent-repo README should match the generated Markdown renderer output.'
+    Assert-AgentRepoTestTrue -Condition $state.Exists -Message 'agent-repo README should exist.'
+    Assert-AgentRepoTestTrue -Condition $state.Current -Message 'agent-repo README should match the generated Markdown renderer output.'
     Assert-AgentRepoTestEqual -Actual $documentedCommandNames.Count -Expected $catalogCommandNames.Count -Message 'README should not add or omit command rows.'
 
     for ($index = 0; $index -lt $catalogCommandNames.Count; $index++) {

@@ -190,3 +190,50 @@ function ConvertTo-AgentRepoUsageMarkdown {
 
     return $lines.ToArray()
 }
+
+function Get-AgentRepoUsageMarkdownFileState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Path,
+
+        [Parameter()]
+        [object] $Usage = (Get-AgentRepoUsageModel)
+    )
+
+    $expectedLines = @(ConvertTo-AgentRepoUsageMarkdown -Usage $Usage)
+    $actualLines = if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        @(Get-Content -LiteralPath $Path)
+    }
+    else {
+        @()
+    }
+    $expectedText = $expectedLines -join "`n"
+    $actualText = $actualLines -join "`n"
+    $exists = Test-Path -LiteralPath $Path -PathType Leaf
+    $current = $exists -and $actualText -eq $expectedText
+    $status = if (-not $exists) {
+        'missing'
+    }
+    elseif (-not $current) {
+        'stale'
+    }
+    else {
+        'current'
+    }
+    $detail = switch ($status) {
+        'missing' { "Generated README is missing: $Path" }
+        'stale' { "Generated README is stale: $Path" }
+        default { "Generated README is current: $Path" }
+    }
+
+    return [pscustomobject]@{
+        Path = $Path
+        Exists = $exists
+        Current = $current
+        Status = $status
+        Detail = $detail
+        ExpectedLines = $expectedLines
+        ActualLines = $actualLines
+    }
+}

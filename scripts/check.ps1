@@ -580,6 +580,9 @@ function Test-PowerShellScriptCheck {
         [string] $ScriptPath,
 
         [Parameter()]
+        [string[]] $ArgumentList = @(),
+
+        [Parameter()]
         [ValidateRange(1, 3600)]
         [int] $TimeoutSeconds = 120
     )
@@ -594,15 +597,17 @@ function Test-PowerShellScriptCheck {
         return New-CheckResult -Name $Name -Status 'fail' -Detail 'PowerShell runner is not available.'
     }
 
+    $scriptArguments = @(
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-File', $ScriptPath
+    ) + @($ArgumentList)
+
     try {
         $commandResult = Invoke-DotfilesExternalCommand `
             -FilePath $runner `
-            -ArgumentList @(
-                '-NoLogo',
-                '-NoProfile',
-                '-NonInteractive',
-                '-File', $ScriptPath
-            ) `
+            -ArgumentList $scriptArguments `
             -OutputMode Capture `
             -TailLineLimit 80 `
             -TimeoutSeconds $TimeoutSeconds
@@ -646,6 +651,20 @@ function Test-AgentRepoWorkflowTests {
         -Name 'Agent repo workflow tests' `
         -ScriptPath (Join-Path $RepositoryRoot 'scripts\agents\test-agent-repo.ps1') `
         -TimeoutSeconds 120
+}
+
+function Test-AgentRepoReadme {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    return Test-PowerShellScriptCheck `
+        -Name 'Agent repo README' `
+        -ScriptPath (Join-Path $RepositoryRoot 'scripts\agents\update-agent-repo-readme.ps1') `
+        -ArgumentList @('-Check') `
+        -TimeoutSeconds 30
 }
 
 function Test-AgentRepoCliTests {
@@ -1175,6 +1194,7 @@ else {
 $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.PowerShellProfile -TargetProfile $paths.Install.PowerShellProfile -Strict ([bool] $StrictInstallState)))
 $results.Add((Test-WezTermGeneratedPathModule -RepositoryRoot $repoRoot))
 $results.Add((Test-ExtensionsLibraryTests -RepositoryRoot $repoRoot))
+$results.Add((Test-AgentRepoReadme -RepositoryRoot $repoRoot))
 $results.Add((Test-AgentRepoWorkflowTests -RepositoryRoot $repoRoot))
 $results.Add((Test-AgentRepoCliTests -RepositoryRoot $repoRoot))
 
