@@ -118,6 +118,33 @@ Invoke-AgentRepoTest -Name 'repo CLI help model exposes a complete command catal
     Assert-AgentRepoTestTrue -Condition @($usage.StartSequence)[0].Contains('agent-tools.ps1 doctor') -Message 'Start sequence should begin with the host tool doctor.'
 }
 
+Invoke-AgentRepoTest -Name 'repo CLI README stays generated from the help model' -Body {
+    $usage = Get-AgentRepoUsageModel
+    $readmePath = Join-Path $PSScriptRoot 'README.md'
+    $expected = @(ConvertTo-AgentRepoUsageMarkdown -Usage $usage)
+    $actual = @(Get-Content -LiteralPath $readmePath)
+    $expectedText = $expected -join "`n"
+    $actualText = $actual -join "`n"
+    $documentedCommandNames = @(
+        $actual |
+            ForEach-Object {
+                if ($_ -match '^\| `([^`]+)` \|') {
+                    $Matches[1]
+                }
+            } |
+            Sort-Object -Unique
+    )
+    $catalogCommandNames = @($usage.Commands | Select-Object -ExpandProperty Name | Sort-Object -Unique)
+
+    Assert-AgentRepoTestTrue -Condition (Test-Path -LiteralPath $readmePath -PathType Leaf) -Message 'agent-repo README should exist.'
+    Assert-AgentRepoTestEqual -Actual $actualText -Expected $expectedText -Message 'agent-repo README should match the generated Markdown renderer output.'
+    Assert-AgentRepoTestEqual -Actual $documentedCommandNames.Count -Expected $catalogCommandNames.Count -Message 'README should not add or omit command rows.'
+
+    for ($index = 0; $index -lt $catalogCommandNames.Count; $index++) {
+        Assert-AgentRepoTestEqual -Actual $documentedCommandNames[$index] -Expected $catalogCommandNames[$index] -Message 'README command rows should match the command catalog.'
+    }
+}
+
 Invoke-AgentRepoTest -Name 'handoff exposes host tool blockers from tool metadata' -Body {
     $fixtureRoot = New-AgentRepoTestFixture
 
