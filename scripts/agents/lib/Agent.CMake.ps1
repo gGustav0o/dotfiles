@@ -635,7 +635,7 @@ function Copy-AgentCompileCommandsToRoot {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($state.Target, 'Publish generated compile_commands.json to repository root')) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $state.Target -Action 'Publish generated compile_commands.json to repository root')) {
         return [pscustomobject]@{
             Id = 'publish-compile-commands'
             Status = 'would-apply'
@@ -894,7 +894,7 @@ function Set-AgentCodeIntelPresetsFile {
 
     $json = $document | ConvertTo-Json -Depth 20
 
-    if ($PSCmdlet.ShouldProcess($presetsPath, 'Write code-intel CMake presets')) {
+    if (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $presetsPath -Action 'Write code-intel CMake presets') {
         Set-Content -LiteralPath $presetsPath -Value ($json + [Environment]::NewLine) -Encoding utf8
     }
 
@@ -929,7 +929,7 @@ function Invoke-AgentCMakeConfigureCodeIntel {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $buildDirectory -Action $commandLine)) {
         return [pscustomobject]@{
             Id = 'cmake-configure'
             Status = 'would-apply'
@@ -1002,7 +1002,7 @@ function Invoke-AgentCMakeBuildCodeIntel {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $buildDirectory -Action $commandLine)) {
         return [pscustomobject]@{
             Id = 'cmake-build'
             Status = 'would-apply'
@@ -1058,7 +1058,7 @@ function Invoke-AgentCMakeTestCodeIntel {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($buildDirectory, $commandLine)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $buildDirectory -Action $commandLine)) {
         return [pscustomobject]@{
             Id = 'cmake-test'
             Status = 'would-apply'

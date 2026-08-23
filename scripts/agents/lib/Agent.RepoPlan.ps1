@@ -151,9 +151,70 @@ function Get-AgentRepoIntegrationDoctorResult {
     )
 }
 
+function Test-AgentRepoTestHostFixtureEnabled {
+    [CmdletBinding()]
+    param()
+
+    return [string]::Equals($env:DOTFILES_AGENT_REPO_TEST_HOST_READY, '1', [System.StringComparison]::Ordinal)
+}
+
+function New-AgentRepoTestHostToolResult {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $Id,
+
+        [Parameter()]
+        [bool] $Required = $true
+    )
+
+    return New-AgentToolResult `
+        -Id $Id `
+        -Name $Id `
+        -Status 'found' `
+        -Required $Required `
+        -Source "test:$Id" `
+        -Detail "$Id is available in the test fixture." `
+        -InstallKind 'none'
+}
+
+function Get-AgentRepoTestHostSummaryResult {
+    [CmdletBinding()]
+    param()
+
+    $hostResults = @(
+        New-AgentRepoTestHostToolResult -Id 'git'
+        New-AgentRepoTestHostToolResult -Id 'cmake'
+        New-AgentRepoTestHostToolResult -Id 'ninja'
+        New-AgentRepoTestHostToolResult -Id 'uv'
+        New-AgentRepoTestHostToolResult -Id 'codex'
+        New-AgentRepoTestHostToolResult -Id 'serena'
+        New-AgentRepoTestHostToolResult -Id 'vcpkg'
+        New-AgentRepoTestHostToolResult -Id 'msvc-devshell'
+        New-AgentRepoTestHostToolResult -Id 'cl'
+        New-AgentRepoTestHostToolResult -Id 'link'
+        New-AgentRepoTestHostToolResult -Id 'graphify' -Required $false
+    )
+
+    return [pscustomobject]@{
+        Ready = $true
+        Results = $hostResults
+        Summary = New-AgentRepositoryDoctorResult `
+            -Id 'host-tools' `
+            -Name 'Host tools' `
+            -Status 'pass' `
+            -Detail 'Required host tools are ready in the test fixture.' `
+            -Recommendation ''
+    }
+}
+
 function Get-AgentRepoHostSummaryResult {
     [CmdletBinding()]
     param()
+
+    if (Test-AgentRepoTestHostFixtureEnabled) {
+        return Get-AgentRepoTestHostSummaryResult
+    }
 
     $hostResults = @(Get-AgentToolDoctorResult)
     $ready = Test-AgentToolDoctorPassed -Result $hostResults

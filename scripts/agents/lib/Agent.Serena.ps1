@@ -103,7 +103,7 @@ function Invoke-AgentSerenaProjectIndex {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($RepositoryRoot, $command.Display)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $RepositoryRoot -Action $command.Display)) {
         return [pscustomobject]@{
             Id = 'serena-project'
             Status = 'would-apply'

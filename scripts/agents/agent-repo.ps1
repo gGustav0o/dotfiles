@@ -25,6 +25,14 @@ $ErrorActionPreference = 'Stop'
 $agentRepoWhatIf = [bool] $WhatIfPreference
 $WhatIfPreference = $false
 
+if ($Json) {
+    $InformationPreference = 'SilentlyContinue'
+}
+
+if ($Json -and $agentRepoWhatIf) {
+    $env:DOTFILES_AGENT_SUPPRESS_SHOULDPROCESS_OUTPUT = '1'
+}
+
 $toolsLibrary = Join-Path $PSScriptRoot 'lib\Agent.Tools.ps1'
 $repositoryLibrary = Join-Path $PSScriptRoot 'lib\Agent.Repository.ps1'
 $cmakeLibrary = Join-Path $PSScriptRoot 'lib\Agent.CMake.ps1'
@@ -107,6 +115,21 @@ function Write-AgentRepoWorkflowRunResultTable {
             blocked = [System.ConsoleColor]::Red
         } `
         -ErrorStatuses @('failed', 'blocked')
+}
+
+function Invoke-AgentRepoCliOperation {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [scriptblock] $ScriptBlock
+    )
+
+    if ($Json) {
+        & $ScriptBlock 6>$null
+        return
+    }
+
+    & $ScriptBlock
 }
 
 switch ($Command) {
@@ -233,10 +256,12 @@ switch ($Command) {
     }
 
     'run-next' {
-        $run = Invoke-AgentRepoWorkflowNext `
-            -Path $Path `
-            -IncludeExplicit:$IncludeExplicit `
-            -WhatIf:$agentRepoWhatIf
+        $run = Invoke-AgentRepoCliOperation {
+            Invoke-AgentRepoWorkflowNext `
+                -Path $Path `
+                -IncludeExplicit:$IncludeExplicit `
+                -WhatIf:$agentRepoWhatIf
+        }
         $result = $run.Result
 
         if ($Json) {
@@ -264,11 +289,13 @@ switch ($Command) {
     }
 
     'run-workflow' {
-        $run = Invoke-AgentRepoWorkflow `
-            -Path $Path `
-            -Until $Until `
-            -IncludeExplicit:$IncludeExplicit `
-            -WhatIf:$agentRepoWhatIf
+        $run = Invoke-AgentRepoCliOperation {
+            Invoke-AgentRepoWorkflow `
+                -Path $Path `
+                -Until $Until `
+                -IncludeExplicit:$IncludeExplicit `
+                -WhatIf:$agentRepoWhatIf
+        }
         $results = @($run.Results)
         $failed = @($results | Where-Object { $_.Status -in @('failed', 'blocked') })
 
@@ -350,10 +377,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoEnsurePresetsPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoEnsurePresetsPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -412,10 +441,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoConfigurePlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoConfigurePlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -470,10 +501,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoPublishCompileCommandsPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoPublishCompileCommandsPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -532,10 +565,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoBuildPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoBuildPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -592,10 +627,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoTestPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoTestPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -652,10 +689,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoSerenaIndexPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoSerenaIndexPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -711,10 +750,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoGraphifyUpdatePlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoGraphifyUpdatePlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {
@@ -770,10 +811,12 @@ switch ($Command) {
         $applyResults = @()
 
         if ($blocked.Count -eq 0) {
-            $applyResults = @(Invoke-AgentRepoEnsureAgentsMdPlan `
-                -RepositoryDoctor $snapshot.RepositoryDoctor `
-                -Plan $plan `
-                -WhatIf:$agentRepoWhatIf)
+            $applyResults = @(Invoke-AgentRepoCliOperation {
+                Invoke-AgentRepoEnsureAgentsMdPlan `
+                    -RepositoryDoctor $snapshot.RepositoryDoctor `
+                    -Plan $plan `
+                    -WhatIf:$agentRepoWhatIf
+            })
         }
 
         if ($Json) {

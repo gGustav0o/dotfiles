@@ -109,7 +109,7 @@ function Invoke-AgentGraphifyUpdate {
         }
     }
 
-    if (-not $PSCmdlet.ShouldProcess($RepositoryRoot, $command.Display)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $RepositoryRoot -Action $command.Display)) {
         return [pscustomobject]@{
             Id = 'graphify-graph'
             Status = 'would-apply'

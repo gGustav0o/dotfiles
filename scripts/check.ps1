@@ -648,6 +648,19 @@ function Test-AgentRepoWorkflowTests {
         -TimeoutSeconds 120
 }
 
+function Test-AgentRepoCliTests {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string] $RepositoryRoot
+    )
+
+    return Test-PowerShellScriptCheck `
+        -Name 'Agent repo CLI tests' `
+        -ScriptPath (Join-Path $RepositoryRoot 'scripts\agents\test-agent-repo-cli.ps1') `
+        -TimeoutSeconds 120
+}
+
 function Test-ExtensionsLibraryTests {
     [CmdletBinding()]
     param(
@@ -1163,6 +1176,7 @@ $results.Add((Test-PowerShellProfileEntrypoint -SourceProfile $paths.Source.Powe
 $results.Add((Test-WezTermGeneratedPathModule -RepositoryRoot $repoRoot))
 $results.Add((Test-ExtensionsLibraryTests -RepositoryRoot $repoRoot))
 $results.Add((Test-AgentRepoWorkflowTests -RepositoryRoot $repoRoot))
+$results.Add((Test-AgentRepoCliTests -RepositoryRoot $repoRoot))
 
 if (Test-Path -LiteralPath $paths.Source.WezTermConfig) {
     $weztermResult = Test-ExternalCommand `

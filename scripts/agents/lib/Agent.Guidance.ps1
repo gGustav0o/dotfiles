@@ -196,7 +196,7 @@ function Set-AgentGuidanceFile {
 
     $operation = if ($state.Exists) { 'Merge agent-repo managed guidance block' } else { 'Create AGENTS.md with agent-repo managed guidance block' }
 
-    if (-not $PSCmdlet.ShouldProcess($state.Path, $operation)) {
+    if (-not (Invoke-AgentShouldProcess -Cmdlet $PSCmdlet -Target $state.Path -Action $operation)) {
         return [pscustomobject]@{
             Id = 'agents-md'
             Status = 'would-apply'

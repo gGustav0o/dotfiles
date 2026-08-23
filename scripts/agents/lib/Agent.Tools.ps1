@@ -17,6 +17,35 @@ if (-not (Test-Path -LiteralPath $script:AgentToolsVisualStudioLibrary)) {
 . $script:AgentToolsExtensionsLibrary
 . $script:AgentToolsVisualStudioLibrary
 
+function Test-AgentShouldProcessOutputSuppressed {
+    [CmdletBinding()]
+    param()
+
+    return $WhatIfPreference -and [string]::Equals($env:DOTFILES_AGENT_SUPPRESS_SHOULDPROCESS_OUTPUT, '1', [System.StringComparison]::Ordinal)
+}
+
+function Invoke-AgentShouldProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Management.Automation.PSCmdlet] $Cmdlet,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Target,
+
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string] $Action
+    )
+
+    if (Test-AgentShouldProcessOutputSuppressed) {
+        return $false
+    }
+
+    return $Cmdlet.ShouldProcess($Target, $Action)
+}
+
 function New-AgentToolResult {
     [CmdletBinding()]
     param(
